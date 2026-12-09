@@ -903,3 +903,94 @@ form input,form select{padding:13px 14px}
   box-shadow:0 14px 28px rgba(0,0,0,.19);
  }
 }
+
+
+/* ==========================================
+   COMPRAS E HISTÓRICO DE PREÇOS — v2.3
+   ========================================== */
+#view-purchases .purchase-intro{
+ display:grid;grid-template-columns:auto minmax(0,1fr);align-items:center;gap:14px;
+ padding:20px;border:1px solid rgba(103,221,176,.2);
+ background:linear-gradient(145deg,rgba(26,65,67,.72),rgba(17,30,48,.96));
+}
+.purchase-intro-icon{
+ width:48px;height:48px;display:grid;place-items:center;border-radius:15px;
+ background:rgba(93,217,165,.13);color:#7de3b9;font-size:27px;
+}
+.purchase-intro-copy b{display:block;color:#f0f6fb;font-size:14px}
+.purchase-intro-copy p{margin:6px 0 0;color:#a8bbcc;font-size:10px;line-height:1.55}
+.purchase-actions{
+ grid-column:1/-1;display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:3px;
+}
+.purchase-actions button{min-height:45px;font-size:11px}
+.purchase-actions .primary{margin:0}
+.purchase-status{grid-column:1/-1;margin:0!important;font-size:10px;line-height:1.5}
+#purchaseEditorPanel[hidden]{display:none!important}
+#purchaseEditorPanel{border-color:rgba(103,221,176,.25);scroll-margin-top:15px}
+.purchase-form-grid{
+ display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:13px;margin:16px 0 23px;
+}
+.purchase-form-grid label,.purchase-edit-row label{
+ display:grid;gap:7px;color:#b6c4d8;font-size:10px;font-weight:650;
+}
+.purchase-form-grid input,.purchase-form-grid select,.purchase-edit-row input{
+ width:100%;min-width:0;padding:12px 11px;border-radius:11px;background:#0c1626;
+ border:1px solid #30425d;color:#eef4fb;font:inherit;font-size:11px;
+}
+.purchase-products-heading,.purchase-history-main,.purchase-history-footer,.purchase-price-meta,.product-price-head{
+ display:flex;align-items:center;justify-content:space-between;gap:12px;
+}
+.purchase-products-heading{margin:8px 0 13px}
+.purchase-products-heading small{color:#849bb6;font-size:8px;font-weight:800;letter-spacing:1.5px}
+.purchase-products-heading h3{margin:5px 0 0;font-size:14px}
+.purchase-products-heading button{width:auto;min-height:36px;padding:9px 12px;font-size:10px}
+.purchase-items-editor{display:grid;gap:12px}
+.purchase-edit-row{
+ padding:14px;border:1px solid #2a4058;border-radius:14px;background:linear-gradient(145deg,#14243a,#101b2b);
+}
+.purchase-edit-top{display:flex;align-items:center;justify-content:space-between;margin-bottom:12px}
+.purchase-edit-top b{font-size:11px;color:#dfe9f4}
+.text-danger{border:0;background:transparent;color:#ff9aa5;padding:5px 0;font-size:10px;font-weight:700}
+.purchase-edit-row>label{margin-bottom:12px}
+.purchase-edit-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:11px}
+.purchase-edit-grid input[readonly]{color:#9eb2c8;background:#0a1422}
+.purchase-editor-actions{display:grid;grid-template-columns:.8fr 1.4fr;gap:10px;margin-top:17px}
+.purchase-editor-actions button{min-height:45px;font-size:10px}
+.purchase-editor-actions .primary{margin:0}
+.purchase-ocr-details{margin-top:16px;border-top:1px solid rgba(126,153,185,.15);padding-top:13px}
+.purchase-ocr-details summary{color:#91a8c1;font-size:10px;cursor:pointer}
+.purchase-ocr-details pre{
+ margin:10px 0 0;max-height:190px;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;
+ padding:12px;border-radius:10px;background:#0a1422;color:#a9bbcc;font-size:9px;line-height:1.5;
+}
+.purchase-review-note{font-size:9px;line-height:1.55;margin:14px 0 0}
+.purchase-search-label{display:grid;gap:7px;margin:12px 0 16px;color:#aebfd2;font-size:10px;font-weight:700}
+.purchase-search-label input{width:100%;padding:13px;font-size:12px}
+.purchase-product-results,.purchase-history-list{display:grid;gap:11px}
+.product-price-card,.purchase-history-card{
+ padding:14px;border:1px solid #283d55;border-radius:14px;background:linear-gradient(145deg,#14243a,#101b2b);
+}
+.product-price-head b,.purchase-history-main b{display:block;color:#eaf1f8;font-size:12px;line-height:1.4}
+.product-price-head small,.purchase-history-main small{display:block;margin-top:4px;color:#879cb5;font-size:9px}
+.product-price-head>strong{flex:none;color:#86e4bb;font-size:20px;font-weight:800;font-variant-numeric:tabular-nums}
+.product-price-meta{margin-top:11px;color:#a3b5c9;font-size:9px;line-height:1.4}
+.product-price-meta>span:last-child{text-align:right}
+.product-price-card details{margin-top:12px;border-top:1px solid rgba(126,153,185,.15);padding-top:10px}
+.product-price-card summary{color:#9edec5;font-size:10px;cursor:pointer;font-weight:700}
+.purchase-price-history{display:grid;gap:8px;margin-top:11px}
+.purchase-price-history>div{display:flex;align-items:center;justify-content:space-between;gap:10px;color:#9eafc3;font-size:9px}
+.purchase-price-history b{color:#e6eef6;font-size:10px;white-space:nowrap}
+.purchase-history-main{align-items:flex-start}
+.purchase-history-main>strong{color:#e9f3fb;font-size:16px;white-space:nowrap;font-variant-numeric:tabular-nums}
+.purchase-history-footer{margin-top:12px;padding-top:10px;border-top:1px solid rgba(126,153,185,.13);color:#8198b4;font-size:9px}
+.purchase-history-footer button{margin-left:auto}
+@media(max-width:480px){
+ #view-purchases .purchase-intro{padding:16px;gap:11px}
+ .purchase-intro-icon{width:42px;height:42px}
+ .purchase-actions{grid-template-columns:1fr}
+ .purchase-form-grid{grid-template-columns:1fr;gap:11px}
+ .purchase-editor-actions{grid-template-columns:1fr}
+ .purchase-products-heading{align-items:flex-end}
+ .purchase-products-heading button{white-space:nowrap}
+ .product-price-head>strong{font-size:18px}
+}
