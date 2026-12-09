@@ -974,7 +974,7 @@ function parseReceiptText(raw){
   const quantityMatch=prefix.match(/(\d+(?:[.,]\d+)?)\s*(UN|UND|UNID|KG|G|GR|L|LT|ML|PCT|PAC|PC|CX|FD|DZ)\s*(?:X|\*)?\s*$/i);
   let quantity=1,unit="UN";
   if(quantityMatch){quantity=Number(quantityMatch[1].replace(",", "."));unit=quantityMatch[2].toUpperCase();prefix=prefix.slice(0,quantityMatch.index).trim()}
-  prefix=prefix.replace(/^\s*\d{1,14}\s+/,"").replace(/^[|*\-\s]+|[|*\-\s]+$/g,"").trim();
+  prefix=prefix.replace(/^\s*\d{1,4}\s+\d{8,14}\s+/,"").replace(/^\s*\d{8,14}\s+/,"").replace(/^[|*\-\s]+|[|*\-\s]+$/g,"").trim();
   if(prefix.length<3||excluded.test(prefix))continue;
   if(!Number.isFinite(quantity)||quantity<=0||quantity>10000)quantity=1;
   const lineTotal=last.value,unitPrice=previous?previous.value:(quantity?lineTotal/quantity:lineTotal);
