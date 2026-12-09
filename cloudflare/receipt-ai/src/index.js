@@ -204,7 +204,7 @@ export default {
     }
 
     const contentLength = Number(request.headers.get("Content-Length") || 0);
-    if (contentLength > MAX_IMAGE_BYTES + 32_000) {
+    if (contentLength > Math.ceil(MAX_IMAGE_BYTES * 1.4) + 32_000) {
       return json({ error: "Imagem muito grande. Envie uma foto menor que 5 MB após a compressão." }, 413, origin);
     }
 
