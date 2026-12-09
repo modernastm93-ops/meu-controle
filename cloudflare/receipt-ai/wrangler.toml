@@ -1,0 +1,6 @@
+name = "meu-controle-receipt-ai"
+main = "src/index.js"
+compatibility_date = "2026-12-09"
+
+[ai]
+binding = "AI"
