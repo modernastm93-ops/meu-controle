@@ -93,3 +93,16 @@ https://modernastm93-ops.github.io/meu-controle/
 - O sistema não inventa mais o total somando apenas os itens reconhecidos: sem rótulo de total detectável, o campo exige conferência manual.
 - Campos de estabelecimento, data e total que não forem identificados com confiança são sinalizados para revisão.
 - A imagem original é processada no navegador e não é enviada nem guardada pelo aplicativo.
+
+
+## Agente de IA para notas fiscais (preparação v2.4)
+O módulo Compras pode utilizar um Worker separado da Cloudflare com Workers AI e o modelo multimodal `@cf/meta/llama-4-scout-17b-16e-instruct`.
+- O Worker recebe uma fotografia compactada pelo navegador e devolve estabelecimento, data, total, forma de pagamento, produtos, quantidades, unidades, preço unitário e total por item.
+- O prompt exige que o modelo não invente campos; valores não legíveis devem voltar como nulos e ser revisados.
+- A aplicação continua exigindo conferência humana antes de gravar a compra e criar a despesa vinculada.
+- As imagens não são salvas pelo Meu Controle. O Worker não registra o conteúdo da fotografia em logs.
+- O endereço do Worker é configurado na própria tela Compras e Preços e fica armazenado apenas no dispositivo atual.
+- A integração permanece inativa até o Worker ser publicado na conta Cloudflare e seu endereço ser configurado no app. Sem configuração, o leitor OCR local continua disponível.
+- Guia de publicação: `cloudflare/receipt-ai/README.md`.
+- A Cloudflare informa uma franquia de 10.000 neurônios por dia no Workers AI Free. O número de notas por dia varia conforme tamanho das imagens e respostas; ao esgotar a franquia gratuita, as inferências deixam de funcionar até o próximo ciclo diário.
+- O Worker limita o tamanho da imagem, restringe CORS ao domínio do app e aplica uma limitação básica de requisições por IP/instância. Isso ajuda a reduzir abuso, mas não é autenticação forte; mantenha a conta Cloudflare no plano Free durante o teste.
