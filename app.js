@@ -11,7 +11,7 @@ const today=()=>{
  return d.getFullYear()+"-"+String(d.getMonth()+1).padStart(2,"0")+"-"+String(d.getDate()).padStart(2,"0");
 };
 const thisMonth=()=>today().slice(0,7);
-let db,dbOpening=null,items=[],recurrings=[],budgets=[],goals=[],purchases=[],customCategories={expense:[],income:[]},favorites=[],monthlyClosures=[],month=thisMonth(),installPrompt=null,firstAccess=false,purchaseDraftItems=[],purchaseOcrRaw="",tesseractLoading=null;
+let db,dbOpening=null,items=[],recurrings=[],budgets=[],goals=[],purchases=[],customCategories={expense:[],income:[]},favorites=[],monthlyClosures=[],month=thisMonth(),installPrompt=null,firstAccess=false,purchaseDraftItems=[],purchaseOcrRaw="",purchaseScanSource="manual",tesseractLoading=null;
 
 function openDB(){
  return new Promise((resolve,reject)=>{
@@ -863,7 +863,7 @@ function cleanBackupPurchases(rows){
    if(!p||!String(p.name||"").trim()||!Number.isFinite(Number(p.quantity))||Number(p.quantity)<=0||!Number.isFinite(Number(p.unitPrice))||Number(p.unitPrice)<0||!Number.isFinite(Number(p.lineTotal))||Number(p.lineTotal)<0)throw new Error("Há um produto inválido em uma compra do backup.");
    return {name:String(p.name).trim().slice(0,100),normalizedName:normalizeProductName(p.name),quantity:Number(p.quantity),unit:String(p.unit||"UN").slice(0,12),unitPrice:Number(p.unitPrice),lineTotal:Number(p.lineTotal)};
   });
-  const record={merchant:String(x.merchant).trim().slice(0,100),date:x.date,total:Number(x.total),payment:String(x.payment||"Outro").slice(0,40),category:String(x.category||"Supermercado").slice(0,50),products,source:x.source==="ocr"?"ocr":"manual",createdAt:typeof x.createdAt==="string"?x.createdAt:new Date().toISOString()};
+  const record={merchant:String(x.merchant).trim().slice(0,100),date:x.date,total:Number(x.total),payment:String(x.payment||"Outro").slice(0,40),category:String(x.category||"Supermercado").slice(0,50),products,source:["ai","ocr"].includes(x.source)?x.source:"manual",createdAt:typeof x.createdAt==="string"?x.createdAt:new Date().toISOString()};
   if(validRecordId(x.id))record.id=Number(x.id);
   if(validRecordId(x.expenseId))record.expenseId=Number(x.expenseId);
   return record;
@@ -1126,10 +1126,10 @@ function scoreReceiptCandidate(parsed,confidence){
  return (Number(confidence)||0)*0.25+parsed.products.length*18+(parsed.merchantRecognized?8:0)+(parsed.dateRecognized?5:0)+(parsed.totalRecognized?10:0)-Math.min(mismatch*0.25,18)-parsed.warnings.length*2;
 }
 function openPurchaseEditor(data={}){
- const form=$("purchaseForm");form.reset();purchaseOcrRaw=data.raw||"";
+ const form=$("purchaseForm");form.reset();purchaseOcrRaw=data.raw||"";purchaseScanSource=data.source||(purchaseOcrRaw?"ocr":"manual");
  purchaseDraftItems=Array.isArray(data.products)&&data.products.length?data.products.map(p=>({...p})):[{name:"",quantity:1,unit:"UN",unitPrice:0,lineTotal:0}];
  form.elements.merchant.value=data.merchant||"";form.elements.date.value=data.date||today();form.elements.total.value=data.total>0?Number(data.total).toFixed(2):"";
- form.elements.category.value="Supermercado";form.elements.payment.value="Pix";
+ form.elements.category.value="Supermercado";form.elements.payment.value=data.payment||"Pix";
  $("purchaseOcrRaw").textContent=purchaseOcrRaw||"Nenhum texto extraído.";$("purchaseEditorPanel").hidden=false;renderPurchaseDraftItems();
  $("purchaseEditorPanel").scrollIntoView({behavior:"smooth",block:"start"});
 }
@@ -1181,7 +1181,91 @@ async function loadTesseract(){
  }).finally(()=>{tesseractLoading=null});
  return tesseractLoading;
 }
+async function fileToDataUrl(blob){
+ return new Promise((resolve,reject)=>{
+  const reader=new FileReader();
+  reader.onload=()=>resolve(String(reader.result||""));
+  reader.onerror=()=>reject(new Error("Não foi possível preparar a imagem da nota."));
+  reader.readAsDataURL(blob);
+ });
+}
+async function prepareImageForAi(file){
+ const bitmap=typeof createImageBitmap==="function"?await createImageBitmap(file):await new Promise((resolve,reject)=>{
+  const image=new Image(),url=URL.createObjectURL(file);
+  image.onload=()=>{URL.revokeObjectURL(url);resolve(image)};
+  image.onerror=()=>{URL.revokeObjectURL(url);reject(new Error("Não foi possível abrir a fotografia."))};
+  image.src=url;
+ });
+ const scale=Math.min(1,2200/Math.max(bitmap.width,bitmap.height));
+ const canvas=document.createElement("canvas");
+ canvas.width=Math.max(1,Math.round(bitmap.width*scale));
+ canvas.height=Math.max(1,Math.round(bitmap.height*scale));
+ const context=canvas.getContext("2d");
+ if(!context)throw new Error("O navegador não conseguiu preparar a imagem.");
+ context.imageSmoothingEnabled=true;context.imageSmoothingQuality="high";
+ context.drawImage(bitmap,0,0,canvas.width,canvas.height);
+ if(typeof bitmap.close==="function")bitmap.close();
+ const blob=await new Promise(resolve=>canvas.toBlob(resolve,"image/jpeg",0.88));
+ if(!blob)throw new Error("Não foi possível compactar a fotografia.");
+ if(blob.size>5*1024*1024)throw new Error("A foto ainda ficou muito grande. Tire outra foto mais próxima da nota.");
+ return fileToDataUrl(blob);
+}
+async function analyzeReceiptWithAi(file,endpoint){
+ $("purchaseOcrStatus").textContent="Preparando fotografia para o agente de IA...";
+ $("scanPurchaseBtn").disabled=true;
+ let fallback=false;
+ try{
+  const image=await prepareImageForAi(file);
+  $("purchaseOcrStatus").textContent="Agente de IA analisando a nota...";
+  const base=endpoint.endsWith("/")?endpoint.slice(0,-1):endpoint;
+  const response=await fetch(base+"/analyze",{
+   method:"POST",
+   headers:{"Content-Type":"application/json"},
+   body:JSON.stringify({image})
+  });
+  let payload;
+  try{payload=await response.json()}catch{throw new Error("O agente de IA retornou uma resposta inválida.")}
+  if(!response.ok||!payload?.ok||!payload?.receipt)throw new Error(payload?.error||"Não foi possível analisar a nota.");
+  const receipt=payload.receipt;
+  const products=(Array.isArray(receipt.products)?receipt.products:[]).map(product=>({
+   name:product.name||"",
+   quantity:Number(product.quantity)>0?Number(product.quantity):1,
+   unit:product.unit||"UN",
+   unitPrice:Number(product.unitPrice)||0,
+   lineTotal:Number(product.lineTotal)||0,
+   needsReview:Boolean(product.needsReview),
+   reviewReason:product.reviewReason||""
+  }));
+  const warnings=Array.isArray(receipt.warnings)?receipt.warnings:[];
+  openPurchaseEditor({
+   merchant:receipt.merchant||"",
+   date:receipt.date||today(),
+   total:Number(receipt.total)||0,
+   payment:receipt.payment||"Pix",
+   products,
+   source:"ai",
+   raw:JSON.stringify({leitura:"IA visual Cloudflare",avisos:warnings,modelo:receipt.model||"Llama 4 Scout"},null,2)
+  });
+  $("purchaseOcrStatus").textContent="IA identificou "+products.length+" produto(s). "+(warnings.length?warnings.join(" "):"Confira todos os campos antes de salvar.");
+  if(warnings.length)toast("A IA concluiu. Existem campos que precisam de conferência.");
+ }catch(error){
+  console.error("Falha no agente de IA:",error);
+  $("purchaseOcrStatus").textContent="IA indisponível: "+(error?.message||"erro na leitura.");
+  fallback=confirm("Não foi possível usar o agente de IA. Deseja tentar o leitor local como alternativa?");
+ }finally{
+  $("scanPurchaseBtn").disabled=false;
+  $("purchasePhoto").value="";
+ }
+ if(fallback)await readPurchasePhotoWithTesseract(file);
+}
 async function readPurchasePhoto(file){
+ if(!file||!file.type.startsWith("image/")){toast("Selecione uma foto da nota em formato de imagem.");return}
+ if(file.size>15*1024*1024){toast("A imagem é muito grande. Escolha uma foto de até 15 MB.");return}
+ const endpoint=String(await getSetting("purchaseAiEndpoint")||"").trim();
+ if(endpoint)return analyzeReceiptWithAi(file,endpoint);
+ return readPurchasePhotoWithTesseract(file);
+}
+async function readPurchasePhotoWithTesseract(file){
  if(!file||!file.type.startsWith("image/")){toast("Selecione uma foto da nota em formato de imagem.");return}
  if(file.size>15*1024*1024){toast("A imagem é muito grande. Escolha uma foto de até 15 MB.");return}
  $("purchaseOcrStatus").textContent="Preparando a imagem para melhorar a leitura...";
@@ -1236,7 +1320,7 @@ async function savePurchase(){
  if(products.some(p=>!(p.quantity>0)||p.unitPrice<0||p.lineTotal<0)){toast("Confira quantidade e preços dos produtos.");return}
  const productsTotal=products.reduce((sum,p)=>sum+p.lineTotal,0);
  if(Math.abs(productsTotal-total)>0.02&&!confirm("A soma dos itens ("+money(productsTotal)+") está diferente do total da nota ("+money(total)+"). Pode haver desconto, acréscimo ou erro de leitura. Deseja salvar mesmo assim?"))return;
- const record={merchant,date,total,payment:form.elements.payment.value,category:form.elements.category.value,products,source:purchaseOcrRaw?"ocr":"manual",createdAt:new Date().toISOString()};
+ const record={merchant,date,total,payment:form.elements.payment.value,category:form.elements.category.value,products,source:purchaseScanSource,createdAt:new Date().toISOString()};
  try{
   await withDBTransaction(["purchases","items"],"readwrite",tx=>new Promise((resolve,reject)=>{
    tx.oncomplete=resolve;tx.onabort=()=>reject(tx.error||new Error("Não foi possível gravar a compra."));tx.onerror=()=>reject(tx.error||new Error("Não foi possível gravar a compra."));
@@ -1263,7 +1347,37 @@ async function deletePurchase(id){
  }));
  await refreshData();await render();renderAll();await renderPurchasePage();
 }
+async function savePurchaseAiEndpoint(){
+ const input=$("purchaseAiEndpoint");
+ const entered=String(input.value||"").trim();
+ const value=entered.endsWith("/")?entered.slice(0,-1):entered;
+ if(!value){
+  await putRecord("settings",{key:"purchaseAiEndpoint",value:""});
+  $("purchaseOcrStatus").textContent="Agente de IA desativado. O leitor local será utilizado.";
+  $("purchaseAiConfigStatus").textContent="Agente desativado.";
+  toast("Agente de IA desativado.");return;
+ }
+ let parsed;
+ try{parsed=new URL(value)}catch{$("purchaseAiConfigStatus").textContent="Informe um endereço HTTPS válido.";return}
+ if(parsed.protocol!=="https:"||parsed.username||parsed.password||parsed.search||parsed.hash||parsed.pathname!=="/"){
+  $("purchaseAiConfigStatus").textContent="Use somente o endereço HTTPS raiz do Worker, sem caminhos ou parâmetros.";
+  return;
+ }
+ await putRecord("settings",{key:"purchaseAiEndpoint",value});
+ input.value=value;
+ $("purchaseAiConfigStatus").textContent="Endereço salvo neste dispositivo. O agente será usado nas próximas fotografias.";
+ $("purchaseOcrStatus").textContent="Agente de IA configurado. As próximas notas serão analisadas pela IA visual.";
+ toast("Agente de IA configurado!");
+}
+async function loadPurchaseAiEndpoint(){
+ try{
+  const endpoint=String(await getSetting("purchaseAiEndpoint")||"");
+  $("purchaseAiEndpoint").value=endpoint;
+  $("purchaseAiConfigStatus").textContent=endpoint?"Agente de IA configurado neste dispositivo.":"Cole aqui o endereço do Worker depois de publicá-lo na Cloudflare.";
+ }catch(error){console.warn("Não foi possível carregar configuração do agente:",error)}
+}
 function setupPurchaseModule(){
+ $("savePurchaseAiEndpoint").addEventListener("click",savePurchaseAiEndpoint);
  $("scanPurchaseBtn").addEventListener("click",()=>$("purchasePhoto").click());
  $("purchasePhoto").addEventListener("change",event=>{const selected=event.target.files?.[0];if(selected)readPurchasePhoto(selected)});
  $("manualPurchaseBtn").addEventListener("click",()=>{openPurchaseEditor();$("purchaseOcrStatus").textContent="Preencha os dados da compra e adicione os produtos manualmente."});
@@ -1285,6 +1399,7 @@ async function hashPassword(password,salt){
  return toBase64(new Uint8Array(bits));
 }
 async function prepareAuth(){
+ await loadPurchaseAiEndpoint();
  const saved=await getSetting("localAuth");firstAccess=!saved;
  $("authTitle").textContent=firstAccess?"Criar acesso":"Acessar Meu Controle";
  $("authMessage").textContent=firstAccess?"Defina seu nome e uma senha com pelo menos 8 caracteres. O acesso ficará protegido neste dispositivo.":"Olá, "+safe(saved.name)+". Digite sua senha para abrir seu controle financeiro.";
