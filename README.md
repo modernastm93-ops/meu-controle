@@ -25,7 +25,7 @@ https://modernastm93-ops.github.io/meu-controle/
 
 ## Dados, privacidade e limitações
 - Lançamentos, metas, orçamentos, recorrências, compras, histórico de preços, categorias personalizadas, favoritos e credenciais locais ficam no IndexedDB deste navegador/dispositivo.
-- Não há sincronização entre dispositivos nem envio automático para nuvem.
+- Não há sincronização entre dispositivos. Se o agente Cloudflare for configurado, somente a foto enviada para leitura é processada pela IA remota; o aplicativo não armazena a imagem.
 - A senha local é armazenada como hash PBKDF2-SHA-256; ela protege a interface, mas não criptografa o banco de dados.
 - A estimativa de quanto ainda pode gastar é calculada a partir das receitas cadastradas, despesas do mês (incluindo as pendentes) e reserva mensal sugerida para as metas. Ela depende da qualidade e completude dos lançamentos.
 - Sugestões são regras locais e estimativas, não consultoria financeira nem previsões.
@@ -106,3 +106,13 @@ O módulo Compras pode utilizar um Worker separado da Cloudflare com Workers AI 
 - Guia de publicação: `cloudflare/receipt-ai/README.md`.
 - A Cloudflare informa uma franquia de 10.000 neurônios por dia no Workers AI Free. O número de notas por dia varia conforme tamanho das imagens e respostas; ao esgotar a franquia gratuita, as inferências deixam de funcionar até o próximo ciclo diário.
 - O Worker limita o tamanho da imagem, restringe CORS ao domínio do app e aplica uma limitação básica de requisições por IP/instância. Isso ajuda a reduzir abuso, mas não é autenticação forte; mantenha a conta Cloudflare no plano Free durante o teste.
+
+
+## Agente visual de IA para notas fiscais (v2.4 - integração preparada)
+- Foi adicionado um Worker separado em `cloudflare/receipt-ai`, usando Workers AI e o modelo multimodal Llama 4 Scout.
+- O agente identifica estabelecimento, data, total, pagamento e produtos; sinaliza campos incertos e valida quantidade × preço unitário e soma dos itens.
+- A imagem é compactada no navegador e enviada à Cloudflare apenas durante a análise; o aplicativo guarda somente os dados confirmados.
+- A integração ainda precisa ser publicada na conta Cloudflare do proprietário. Até a configuração do endereço `workers.dev` em Compras e Preços, o leitor local continua sendo usado.
+- Veja as instruções em `cloudflare/receipt-ai/README.md`.
+- A franquia publicada pela Cloudflare para Workers AI Free é de 10.000 neurônios por dia. O número de notas varia conforme o uso; ao atingir a franquia, a IA pode parar de responder até o reset diário.
+- A restrição por origem e o limitador de chamadas do Worker são proteções básicas, não substituem autenticação forte. Mantenha a conta Cloudflare no plano Free durante o teste.
