@@ -80,6 +80,45 @@
     <div id="list" class="muted">Nenhum lançamento neste mês.</div>
   </section>
 </section>
+  <section class="page-view" id="view-purchases" aria-labelledby="title-purchases">
+  <div class="page-heading"><div><small>COMPRAS E CUSTOS</small><h1 id="title-purchases">Compras e preços</h1><p>Registre suas compras, lance a despesa e acompanhe o preço de cada produto.</p></div></div>
+  <section class="panel purchase-intro">
+    <div class="purchase-intro-icon">▧</div>
+    <div class="purchase-intro-copy"><b>Uma nota, dois controles</b><p>Fotografe a nota para reconhecer os produtos. Depois de conferir, o total vira uma despesa e cada item entra no histórico de preços.</p></div>
+    <div class="purchase-actions">
+      <input id="purchasePhoto" type="file" accept="image/*" capture="environment" hidden>
+      <button id="scanPurchaseBtn" class="primary" type="button">Fotografar nota</button>
+      <button id="manualPurchaseBtn" class="secondary" type="button">Cadastrar manualmente</button>
+    </div>
+    <p id="purchaseOcrStatus" class="muted purchase-status" role="status" aria-live="polite">A leitura da nota funciona no navegador. Na primeira utilização, é necessária conexão com a internet para carregar o leitor em português.</p>
+  </section>
+  <section class="panel purchase-editor-panel" id="purchaseEditorPanel" hidden>
+    <div class="heading"><div><small>CONFERÊNCIA DA COMPRA</small><h3>Confira os dados antes de salvar</h3></div></div>
+    <form id="purchaseForm">
+      <div class="purchase-form-grid">
+        <label>Estabelecimento<input name="merchant" maxlength="100" placeholder="Nome do mercado ou loja"></label>
+        <label>Data da compra<input name="date" type="date" required></label>
+        <label>Valor total da nota (R$)<input name="total" type="number" min="0.01" step="0.01" required placeholder="0,00"></label>
+        <label>Categoria da despesa<select name="category"><option>Supermercado</option><option>Alimentação</option><option>Moradia</option><option>Saúde</option><option>Cuidados pessoais</option><option>Outros</option></select></label>
+        <label>Forma de pagamento<select name="payment"><option>Pix</option><option>Dinheiro</option><option>Débito</option><option>Crédito</option><option>Transferência</option><option>Boleto</option><option>Outro</option></select></label>
+      </div>
+      <div class="purchase-products-heading"><div><small>ITENS IDENTIFICADOS</small><h3>Produtos da compra</h3></div><button id="addPurchaseProduct" class="secondary" type="button">+ Adicionar produto</button></div>
+      <div id="purchaseItemsEditor" class="purchase-items-editor"></div>
+      <div class="purchase-editor-actions"><button id="cancelPurchaseBtn" class="secondary" type="button">Cancelar</button><button id="savePurchaseBtn" class="primary" type="button">Salvar compra e despesa</button></div>
+      <details class="purchase-ocr-details"><summary>Ver texto lido da nota</summary><pre id="purchaseOcrRaw">Nenhum texto extraído.</pre></details>
+    </form>
+    <p class="muted purchase-review-note">Confira principalmente nome, quantidade, unidade e preço de cada produto. O reconhecimento pode cometer erros. A fotografia não é guardada; somente os dados confirmados são registrados.</p>
+  </section>
+  <section class="panel" id="purchaseProductSearchPanel">
+    <div class="heading"><div><small>CONSULTA RÁPIDA</small><h3>Pesquisar último preço</h3></div></div>
+    <label class="purchase-search-label">Nome do produto<input id="purchaseSearch" type="search" placeholder="Ex.: arroz, leite, café..."></label>
+    <div id="purchaseProductResults" class="purchase-product-results"><p class="muted">Digite o nome de um produto para consultar o último preço e o histórico.</p></div>
+  </section>
+  <section class="panel" id="purchaseHistoryPanel">
+    <div class="heading"><div><small>HISTÓRICO DE COMPRAS</small><h3>Compras registradas</h3></div></div>
+    <div id="purchaseHistory" class="purchase-history-list"><p class="muted">Nenhuma compra registrada ainda.</p></div>
+  </section>
+</section>
   <section class="page-view" id="view-bills" aria-labelledby="title-bills">
   <div class="page-heading"><div><small>ORGANIZAÇÃO</small><h1 id="title-bills">Contas a pagar</h1><p>Acompanhe vencimentos e pagamentos pendentes.</p></div></div>
   <section class="panel" id="billsPanel">
@@ -223,6 +262,7 @@
     <button class="menu-link active" type="button" data-menu-view="dashboard"><span class="menu-icon">⌂</span><span>Dashboard</span></button>
     <div class="drawer-section-label">FINANCEIRO</div>
     <button class="menu-link" type="button" data-menu-view="transactions"><span class="menu-icon">▤</span><span>Lançamentos</span></button>
+    <button class="menu-link" type="button" data-menu-view="purchases"><span class="menu-icon">▧</span><span>Compras e preços</span></button>
     <button class="menu-link" type="button" data-menu-view="bills"><span class="menu-icon">◷</span><span>Contas a pagar</span></button>
     <button class="menu-link" type="button" data-menu-view="budget"><span class="menu-icon">◫</span><span>Orçamento</span></button>
     <button class="menu-link" type="button" data-menu-view="categories"><span class="menu-icon">▦</span><span>Categorias</span></button>
