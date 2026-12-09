@@ -994,3 +994,22 @@ form input,form select{padding:13px 14px}
  .purchase-products-heading button{white-space:nowrap}
  .product-price-head>strong{font-size:18px}
 }
+
+
+/* Cloudflare visual AI configuration and review flags */
+.purchase-ai-config{
+ grid-column:1/-1;margin:2px 0 0;padding:12px 13px;border:1px solid #2a4058;
+ border-radius:13px;background:rgba(16,29,45,.78);
+}
+.purchase-ai-config summary{color:#9edec5;font-size:10px;font-weight:750;cursor:pointer;list-style-position:inside}
+.purchase-ai-config-body{display:grid;gap:10px;margin-top:13px}
+.purchase-ai-config-body label{display:grid;gap:7px;color:#b6c4d8;font-size:10px;font-weight:650}
+.purchase-ai-config-body input{width:100%;min-width:0;padding:12px 11px;border-radius:11px;background:#0c1626;border:1px solid #30425d;color:#eef4fb;font:inherit;font-size:11px}
+.purchase-ai-config-body button{width:100%;min-height:40px;font-size:10px}
+.purchase-ai-config-body p,.purchase-ai-config-body small{margin:0;color:#8fa4bc;font-size:9px;line-height:1.5}
+.purchase-review-warning{
+ display:block;margin:-3px 0 12px;padding:9px 10px;border-radius:9px;
+ background:rgba(235,173,69,.10);border:1px solid rgba(235,173,69,.26);
+ color:#f2c77b;font-size:9px;line-height:1.45;
+}
+.purchase-intro .purchase-ai-config{grid-column:1/-1;width:100%}
