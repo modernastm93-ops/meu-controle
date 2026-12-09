@@ -1,4 +1,4 @@
-# Meu Controle — PWA v1.5
+# Meu Controle — PWA v2.3
 
 Aplicativo financeiro pessoal e familiar com tema escuro, login local, armazenamento local e suporte offline.
 
@@ -24,13 +24,12 @@ O projeto é publicado pelo GitHub Actions no GitHub Pages:
 https://modernastm93-ops.github.io/meu-controle/
 
 ## Dados, privacidade e limitações
-- Lançamentos, metas, orçamentos, recorrências, categorias personalizadas, favoritos e credenciais locais ficam no IndexedDB deste navegador/dispositivo.
+- Lançamentos, metas, orçamentos, recorrências, compras, histórico de preços, categorias personalizadas, favoritos e credenciais locais ficam no IndexedDB deste navegador/dispositivo.
 - Não há sincronização entre dispositivos nem envio automático para nuvem.
 - A senha local é armazenada como hash PBKDF2-SHA-256; ela protege a interface, mas não criptografa o banco de dados.
 - A estimativa de quanto ainda pode gastar é calculada a partir das receitas cadastradas, despesas do mês (incluindo as pendentes) e reserva mensal sugerida para as metas. Ela depende da qualidade e completude dos lançamentos.
 - Sugestões são regras locais e estimativas, não consultoria financeira nem previsões.
-- A exportação de backup atual inclui apenas lançamentos. Faça backups e mantenha cópias seguras antes de limpar os dados do navegador ou trocar de dispositivo.
-- Importar backup substitui os lançamentos atuais, preservando os demais cadastros locais.
+- O backup completo v3 inclui lançamentos, recorrências, orçamentos, metas, compras, itens comprados, histórico de preços, categorias, favoritos e fechamentos. Backups completos v2 e antigos também continuam aceitos; arquivos v2 não substituem compras já registradas.
 
 ## Alertas e inteligência financeira (v1.7)
 - Central local de alertas com contas vencidas e vencimentos nos próximos sete dias.
@@ -71,3 +70,16 @@ https://modernastm93-ops.github.io/meu-controle/
 - Backups antigos da versão 1, que contêm somente lançamentos, continuam aceitos e preservam as demais informações que já existem no dispositivo.
 - O login local não é exportado. A senha atual do dispositivo é preservada ao restaurar um backup.
 - Os dados continuam locais neste navegador/dispositivo. Não há sincronização automática entre aparelhos; exporte e guarde backups em local seguro regularmente.
+
+
+## Compras e histórico de preços (v2.3)
+- Nova área "Compras e preços" no menu.
+- Fotografia de nota pelo iPhone ou seleção de imagem da galeria.
+- Leitura OCR em português com Tesseract.js 7.0.0 executada no navegador; a primeira leitura precisa de internet para carregar a biblioteca, o motor e o modelo de idioma.
+- O OCR sugere estabelecimento, data, total e linhas de produtos. Os dados precisam ser conferidos e corrigidos antes de salvar; a identificação automática não é garantida para todos os layouts de nota.
+- Ao salvar uma compra, o sistema grava a compra, os produtos e uma única despesa vinculada ao valor total da nota, em uma transação de banco.
+- A pesquisa mostra o último preço identificado e o histórico por produto/unidade, com comparação entre os dois registros mais recentes.
+- Compras podem ser cadastradas manualmente quando a nota não puder ser lida.
+- A fotografia da nota não é armazenada pelo aplicativo. São salvos apenas os dados confirmados.
+- O backup completo v3 passou a incluir compras e histórico de preços, preservando o vínculo com a despesa.
+- O módulo utiliza o mesmo banco local do app. Nesta versão, os dados ainda não são sincronizados entre iPhones; cada aparelho mantém seu próprio banco.
