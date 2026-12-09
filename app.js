@@ -1016,9 +1016,9 @@ function renderPurchaseProductSearch(){
   const normalized=normalizeProductName(product.name);if(!normalized.includes(query))continue;
   const key=normalized+"|"+String(product.unit||"UN").toUpperCase();
   if(!grouped.has(key))grouped.set(key,{name:product.name,unit:product.unit||"UN",history:[]});
-  grouped.get(key).history.push({date:purchase.date,merchant:purchase.merchant,price:Number(product.unitPrice||0)});
+  grouped.get(key).history.push({id:Number(purchase.id)||0,date:purchase.date,merchant:purchase.merchant,price:Number(product.unitPrice||0)});
  }}
- const results=[...grouped.values()].map(group=>({...group,history:group.history.sort((a,b)=>b.date.localeCompare(a.date))})).sort((a,b)=>a.name.localeCompare(b.name,"pt-BR"));
+ const results=[...grouped.values()].map(group=>({...group,history:group.history.sort((a,b)=>b.date.localeCompare(a.date)||b.id-a.id)})).sort((a,b)=>a.name.localeCompare(b.name,"pt-BR"));
  if(!results.length){$("purchaseProductResults").innerHTML='<p class="muted">Nenhum produto encontrado. Confira a escrita ou registre uma nova compra.</p>';return}
  $("purchaseProductResults").innerHTML=results.map(group=>{
   const last=group.history[0],previous=group.history[1],delta=previous?last.price-previous.price:0,pct=previous&&previous.price?delta/previous.price*100:0;
@@ -1068,6 +1068,8 @@ async function savePurchase(){
  if(!(total>0)){toast("Informe o valor total da compra.");return}
  if(!products.length){toast("Adicione pelo menos um produto para criar o histórico de preços.");return}
  if(products.some(p=>!(p.quantity>0)||p.unitPrice<0||p.lineTotal<0)){toast("Confira quantidade e preços dos produtos.");return}
+ const productsTotal=products.reduce((sum,p)=>sum+p.lineTotal,0);
+ if(Math.abs(productsTotal-total)>0.02&&!confirm("A soma dos itens ("+money(productsTotal)+") está diferente do total da nota ("+money(total)+"). Pode haver desconto, acréscimo ou erro de leitura. Deseja salvar mesmo assim?"))return;
  const record={merchant,date,total,payment:form.elements.payment.value,category:form.elements.category.value,products,source:purchaseOcrRaw?"ocr":"manual",createdAt:new Date().toISOString()};
  try{
   await withDBTransaction(["purchases","items"],"readwrite",tx=>new Promise((resolve,reject)=>{
