@@ -950,41 +950,175 @@ function receiptMoney(value){
 function extractReceiptMoneyMatches(line){
  return [...String(line||"").matchAll(/(?:R\$\s*)?\d+(?:\.\d{3})*(?:,\d{2}|\.\d{2})/g)].map(match=>({raw:match[0],index:match.index,value:receiptMoney(match[0])}));
 }
+function receiptExcludedPattern(){
+ return /(SUBTOTAL|VALOR TOTAL|TOTAL A PAGAR|VALOR A PAGAR|TOTAL R\$|TOTAL DO CUPOM|DESCONTO|TROCO|DINHEIRO|CARTAO|CARTÃO|PIX|CNPJ|CPF|INSCR|DANFE|DOCUMENTO AUXILIAR|NOTA FISCAL|NFC-?E|SAT|CUPOM|TRIBUT|IMPOST|ICMS|ISS|IBPT|ECOMERCIO|E-?COMMERCE|APROXIMAD[AO]S?\s+TRIBUTOS|LEI\s*12.?741|CHAVE DE ACESSO|CONSUMIDOR|CONSULTE|QRCODE|QR CODE|PROTOCOLO|AUTORIZACAO|AUTORIZAÇÃO|OPERADOR|CAIXA|ITEM\s+COD|CODIGO\s+DESCRICAO|CÓDIGO\s+DESCRIÇÃO|FONTE\s+IBPT|TRIB\.?\s+APROX)/i;
+}
+function cleanReceiptProductName(value){
+ let text=String(value||"").replace(/[|*_]+/g," ").replace(/\s+/g," ").trim();
+ let tokens=text.split(" ").filter(Boolean),index=0;
+ if(tokens[0]&&/^[OQ]$/i.test(tokens[0])&&tokens.slice(1,4).filter(token=>/^\d{2,8}$/.test(token)).length>=1)index=1;
+ let numericCount=0,lastNumeric=index;
+ while(index<tokens.length&&/^\d{2,14}$/.test(tokens[index])){
+  numericCount++;lastNumeric=index;index++;
+ }
+ if(numericCount>=2||(numericCount===1&&tokens[lastNumeric].length>=8)){
+  tokens=tokens.slice(index);
+ }else if(tokens[0]&&/^[OQ]$/i.test(tokens[0])&&tokens[1]&&/^\d{2,8}$/.test(tokens[1])){
+  tokens=tokens.slice(2);
+ }
+ text=tokens.join(" ").replace(/^[0-9OQIl|*\-\s]+/i,"").replace(/\s+/g," ").trim();
+ return text.slice(0,100);
+}
+function scoreReceiptMerchant(line){
+ const text=String(line||"").trim(),letters=(text.match(/[A-Za-zÀ-ÿ]/g)||[]).length;
+ if(letters<4||text.length>70||receiptExcludedPattern().test(text))return -100;
+ if(/\d{3,}/.test(text)||/https?:|www\.|\.com\.br/i.test(text))return -100;
+ const words=text.match(/[A-Za-zÀ-ÿ]{2,}/g)||[];
+ if(!words.length)return -100;
+ const uppercase=(text.match(/[A-ZÀ-Ý]/g)||[]).length,upperRatio=uppercase/Math.max(letters,1);
+ const noisy=(text.match(/[|<>@#$%]/g)||[]).length;
+ const normalized=normalizeProductName(text);
+ const known=/(supermercado|mercado|mercantil|atacarejo|atacado|mercearia|hiper|smart|amigao|amigão|comercial|distribuidora|loja)/i.test(normalized)?5:0;
+ return words.length+upperRatio*5+Math.min(Math.max(...words.map(w=>w.length)),12)*0.22+known-noisy*2-(letters/text.length<0.55?4:0);
+}
+function chooseReceiptMerchant(lines){
+ const candidates=lines.slice(0,14).map((line,index)=>({line,index,score:scoreReceiptMerchant(line)})).sort((a,b)=>b.score-a.score||a.index-b.index);
+ const best=candidates[0];
+ if(!best||best.score<7)return {merchant:"",recognized:false};
+ return {merchant:best.line.replace(/^[^A-Za-zÀ-ÿ]+/,"").trim().slice(0,100),recognized:true};
+}
+function parseReceiptTotal(lines){
+ const label=/(VALOR\s*(?:A\s*)?PAGAR|TOTAL\s*(?:A\s*PAGAR|DA\s*NOTA|DO\s*CUPOM|GERAL|L[IÍ]QUIDO|R\$)|VALOR\s+TOTAL)/i;
+ for(let i=0;i<lines.length;i++){
+  if(!label.test(lines[i]))continue;
+  let matches=extractReceiptMoneyMatches(lines[i]);
+  if(matches.length)return matches[matches.length-1].value;
+  if(i+1<lines.length){
+   matches=extractReceiptMoneyMatches(lines[i+1]);
+   if(matches.length===1)return matches[0].value;
+  }
+ }
+ return 0;
+}
+function parseReceiptProductLine(line){
+ if(receiptExcludedPattern().test(line))return null;
+ const money=extractReceiptMoneyMatches(line);
+ if(!money.length)return null;
+ const last=money[money.length-1],previous=money.length>1?money[money.length-2]:null;
+ const cut=previous||last;
+ let prefix=String(line).slice(0,cut.index).trim();
+ const quantityMatch=prefix.match(/(\d{1,4}(?:[.,]\d{1,4})?)\s*(UN|UND|UNID|KG|G|GR|L|LT|ML|PCT|PAC|PC|CX|FD|DZ)\s*(?:X|\*)?\s*$/i);
+ let quantity=1,unit="UN";
+ if(quantityMatch){
+  quantity=Number(quantityMatch[1].replace(",","."));
+  unit=quantityMatch[2].toUpperCase();
+  prefix=prefix.slice(0,quantityMatch.index).trim();
+ }
+ prefix=prefix.replace(/\b(?:X|\*)\s*$/i,"").trim();
+ const name=cleanReceiptProductName(prefix);
+ if(name.length<3||!/[A-Za-zÀ-ÿ]{2,}/.test(name)||receiptExcludedPattern().test(name))return null;
+ if(!Number.isFinite(quantity)||quantity<=0||quantity>10000)return null;
+ const lineTotal=last.value;
+ const unitPrice=previous?previous.value:(quantity?lineTotal/quantity:lineTotal);
+ if(!(lineTotal>0)||!(unitPrice>=0))return null;
+ if(unit==="UND"||unit==="UNID")unit="UN";
+ if(unit==="GR")unit="G";
+ if(unit==="LT")unit="L";
+ return {name,quantity,unit,unitPrice:Number(unitPrice.toFixed(4)),lineTotal:Number(lineTotal.toFixed(2))};
+}
 function parseReceiptText(raw){
  const lines=String(raw||"").split(/\r?\n/).map(x=>x.replace(/\s+/g," ").trim()).filter(Boolean);
  const dateMatch=String(raw||"").match(/\b(\d{2})[\/.-](\d{2})[\/.-](\d{4})\b/);
- let date=today();
- if(dateMatch){const candidate=dateMatch[3]+"-"+dateMatch[2]+"-"+dateMatch[1];if(validDateKey(candidate))date=candidate}
+ let date=today(),dateRecognized=false;
+ if(dateMatch){const candidate=dateMatch[3]+"-"+dateMatch[2]+"-"+dateMatch[1];if(validDateKey(candidate)){date=candidate;dateRecognized=true}}
  else{
   const iso=String(raw||"").match(/\b(20\d{2})-(\d{2})-(\d{2})\b/);
-  if(iso&&validDateKey(iso[0]))date=iso[0];
+  if(iso&&validDateKey(iso[0])){date=iso[0];dateRecognized=true}
  }
- const merchant=lines.find(line=>line.length>=3&&line.length<=65&&!/(CNPJ|CPF|INSCR|IE\b|DANFE|DOCUMENTO AUXILIAR|NOTA FISCAL|NFC-?E|SAT|CUPOM|www\.|\.com\.br)/i.test(line))||"Estabelecimento não informado";
- let total=0;
- const priority=lines.filter(line=>/(VALOR A PAGAR|TOTAL A PAGAR|VALOR TOTAL|TOTAL R\$|TOTAL DA NOTA|TOTAL DO CUPOM)/i.test(line));
- for(const line of priority){const matches=extractReceiptMoneyMatches(line);if(matches.length){total=matches[matches.length-1].value;break}}
- const excluded=/(SUBTOTAL|VALOR TOTAL|TOTAL A PAGAR|VALOR A PAGAR|TOTAL R\$|DESCONTO|TROCO|DINHEIRO|CARTAO|CARTÃO|PIX|CNPJ|CPF|TRIBUT|IMPOST|ICMS|ISS|CHAVE DE ACESSO|CONSUMIDOR|CONSULTE|QRCODE|QR CODE|PROTOCOLO|AUTORIZACAO|AUTORIZAÇÃO|OPERADOR|CAIXA|ITEM\s+COD|CODIGO\s+DESCRICAO|CÓDIGO\s+DESCRIÇÃO)/i;
+ const merchantResult=chooseReceiptMerchant(lines);
+ const total=parseReceiptTotal(lines);
+ const candidates=[...lines];
+ for(let i=0;i<lines.length-1;i++){
+  const current=lines[i],next=lines[i+1];
+  if(current.length<100&&next.length<100&&!receiptExcludedPattern().test(current)&&!receiptExcludedPattern().test(next)){
+   candidates.push(current+" "+next);
+  }
+ }
  const products=[];
- for(const line of lines){
-  if(excluded.test(line))continue;
-  const money=extractReceiptMoneyMatches(line);
-  if(!money.length)continue;
-  const last=money[money.length-1],previous=money.length>1?money[money.length-2]:null,cut=previous||last;
-  let prefix=line.slice(0,cut.index).trim();
-  const quantityMatch=prefix.match(/(\d+(?:[.,]\d+)?)\s*(UN|UND|UNID|KG|G|GR|L|LT|ML|PCT|PAC|PC|CX|FD|DZ)\s*(?:X|\*)?\s*$/i);
-  let quantity=1,unit="UN";
-  if(quantityMatch){quantity=Number(quantityMatch[1].replace(",", "."));unit=quantityMatch[2].toUpperCase();prefix=prefix.slice(0,quantityMatch.index).trim()}
-  prefix=prefix.replace(/^\s*\d{1,4}\s+\d{8,14}\s+/,"").replace(/^\s*\d{8,14}\s+/,"").replace(/^[|*\-\s]+|[|*\-\s]+$/g,"").trim();
-  if(prefix.length<3||excluded.test(prefix))continue;
-  if(!Number.isFinite(quantity)||quantity<=0||quantity>10000)quantity=1;
-  const lineTotal=last.value,unitPrice=previous?previous.value:(quantity?lineTotal/quantity:lineTotal);
-  if(!(lineTotal>0)||!(unitPrice>=0))continue;
-  const name=prefix.replace(/\s{2,}/g," ").slice(0,100);
-  if(products.some(p=>normalizeProductName(p.name)===normalizeProductName(name)&&Math.abs(p.lineTotal-lineTotal)<0.001))continue;
-  products.push({name,quantity,unit,unitPrice:Number(unitPrice.toFixed(4)),lineTotal:Number(lineTotal.toFixed(2))});
+ for(const candidate of candidates){
+  const parsed=parseReceiptProductLine(candidate);
+  if(!parsed)continue;
+  const key=normalizeProductName(parsed.name)+"|"+parsed.unit+"|"+parsed.lineTotal.toFixed(2);
+  if(products.some(p=>normalizeProductName(p.name)+"|"+p.unit+"|"+p.lineTotal.toFixed(2)===key))continue;
+  products.push(parsed);
  }
- if(!(total>0))total=products.reduce((sum,p)=>sum+p.lineTotal,0);
- return {merchant,date,total:Number(total.toFixed(2)),products};
+ const warnings=[];
+ if(!merchantResult.recognized)warnings.push("Estabelecimento não identificado com segurança.");
+ if(!dateRecognized)warnings.push("Data não identificada; confira a data sugerida.");
+ if(!(total>0))warnings.push("Total da nota não identificado; informe o valor impresso.");
+ if(!products.length)warnings.push("Nenhum produto foi identificado com segurança; adicione os itens manualmente.");
+ if(total>0&&products.length){
+  const sum=products.reduce((value,item)=>value+item.lineTotal,0);
+  if(Math.abs(sum-total)>Math.max(0.05,total*0.01))warnings.push("A soma dos itens difere do total da nota; confira possíveis itens ausentes, descontos ou erros.");
+ }
+ return {merchant:merchantResult.merchant,date,total,products,dateRecognized,merchantRecognized:merchantResult.recognized,totalRecognized:total>0,warnings};
+}
+function prepareReceiptImageVariants(file){
+ return createImageBitmap(file).then(bitmap=>{
+  const sourceWidth=bitmap.width,sourceHeight=bitmap.height;
+  const scale=Math.min(1.8,2600/Math.max(sourceWidth,sourceHeight));
+  const width=Math.max(1,Math.round(sourceWidth*scale)),height=Math.max(1,Math.round(sourceHeight*scale));
+  const color=document.createElement("canvas");color.width=width;color.height=height;
+  const colorContext=color.getContext("2d",{willReadFrequently:true});
+  colorContext.imageSmoothingEnabled=true;colorContext.imageSmoothingQuality="high";
+  colorContext.drawImage(bitmap,0,0,width,height);
+  const gray=document.createElement("canvas");gray.width=width;gray.height=height;
+  const grayContext=gray.getContext("2d",{willReadFrequently:true});
+  grayContext.drawImage(color,0,0);
+  const image=grayContext.getImageData(0,0,width,height),pixels=image.data,histogram=new Uint32Array(256);
+  for(let i=0;i<pixels.length;i+=4){
+   const value=Math.round(pixels[i]*0.299+pixels[i+1]*0.587+pixels[i+2]*0.114);
+   histogram[value]++;pixels[i]=pixels[i+1]=pixels[i+2]=value;histogram[value]+=0;
+  }
+  const totalPixels=width*height;
+  function percentile(target){
+   let sum=0;for(let i=0;i<256;i++){sum+=histogram[i];if(sum>=target)return i}return 255;
+  }
+  const low=percentile(totalPixels*0.025),high=percentile(totalPixels*0.975),range=Math.max(1,high-low);
+  for(let i=0;i<pixels.length;i+=4){
+   let value=Math.max(0,Math.min(255,Math.round((pixels[i]-low)*255/range)));
+   value=Math.max(0,Math.min(255,Math.round(128+(value-128)*1.18)));
+   pixels[i]=pixels[i+1]=pixels[i+2]=value;
+  }
+  grayContext.putImageData(image,0,0);
+  const thresholdCanvas=document.createElement("canvas");thresholdCanvas.width=width;thresholdCanvas.height=height;
+  const thresholdContext=thresholdCanvas.getContext("2d",{willReadFrequently:true});
+  const thresholdImage=thresholdContext.createImageData(width,height),targetPixels=thresholdImage.data;
+  let weightedSum=0,backgroundSum=0;
+  for(let i=0;i<256;i++)weightedSum+=i*histogram[i];
+  let backgroundWeight=0,maximumVariance=-1,threshold=160;
+  for(let i=0;i<256;i++){
+   backgroundWeight+=histogram[i];if(!backgroundWeight)continue;
+   const foregroundWeight=totalPixels-backgroundWeight;if(!foregroundWeight)break;
+   backgroundSum+=i*histogram[i];
+   const meanBackground=backgroundSum/backgroundWeight;
+   const meanForeground=(weightedSum-backgroundSum)/foregroundWeight;
+   const variance=backgroundWeight*foregroundWeight*(meanBackground-meanForeground)**2;
+   if(variance>maximumVariance){maximumVariance=variance;threshold=i}
+  }
+  for(let i=0;i<pixels.length;i+=4){
+   const value=pixels[i]>threshold?255:0;
+   targetPixels[i]=targetPixels[i+1]=targetPixels[i+2]=value;targetPixels[i+3]=255;
+  }
+  thresholdContext.putImageData(thresholdImage,0,0);
+  bitmap.close();
+  return {color,gray,binary:thresholdCanvas};
+ });
+}
+function scoreReceiptCandidate(parsed,confidence){
+ const sum=parsed.products.reduce((total,item)=>total+item.lineTotal,0);
+ const mismatch=parsed.totalRecognized?Math.abs(sum-parsed.total):0;
+ return (Number(confidence)||0)*0.25+parsed.products.length*18+(parsed.merchantRecognized?8:0)+(parsed.dateRecognized?5:0)+(parsed.totalRecognized?10:0)-Math.min(mismatch*0.25,18)-parsed.warnings.length*2;
 }
 function openPurchaseEditor(data={}){
  const form=$("purchaseForm");form.reset();purchaseOcrRaw=data.raw||"";
@@ -1045,21 +1179,48 @@ async function loadTesseract(){
 async function readPurchasePhoto(file){
  if(!file||!file.type.startsWith("image/")){toast("Selecione uma foto da nota em formato de imagem.");return}
  if(file.size>15*1024*1024){toast("A imagem é muito grande. Escolha uma foto de até 15 MB.");return}
- $("purchaseOcrStatus").textContent="Preparando leitor de notas...";$("scanPurchaseBtn").disabled=true;
+ $("purchaseOcrStatus").textContent="Preparando a imagem para melhorar a leitura...";
+ $("scanPurchaseBtn").disabled=true;
  let worker;
  try{
   const api=await loadTesseract();
+  const variants=await prepareReceiptImageVariants(file);
   worker=await api.createWorker("por",1,{logger:message=>{
-   if(message.status==="recognizing text")$("purchaseOcrStatus").textContent="Lendo a nota: "+Math.round((message.progress||0)*100)+"%";
-   else if(message.status)$("purchaseOcrStatus").textContent="Preparando: "+message.status+"...";
+   if(message.status==="recognizing text")$("purchaseOcrStatus").textContent="Reconhecendo a nota: "+Math.round((message.progress||0)*100)+"%";
+   else if(message.status)$("purchaseOcrStatus").textContent="Preparando leitor: "+message.status+"...";
   }});
-  const result=await worker.recognize(file),raw=result?.data?.text||"";
-  if(raw.trim().length<10)throw new Error("Não consegui ler texto suficiente. Tente uma foto mais nítida, bem iluminada e sem cortes.");
-  const parsed=parseReceiptText(raw);openPurchaseEditor({...parsed,raw});
-  $("purchaseOcrStatus").textContent=parsed.products.length+" produto(s) sugerido(s). Confira todos os dados antes de salvar.";
-  if(!parsed.products.length)toast("A nota foi lida, mas os produtos precisam ser adicionados manualmente.");
- }catch(error){console.error("Falha no OCR da nota:",error);$("purchaseOcrStatus").textContent=error?.message||"Não foi possível ler esta nota."}
- finally{if(worker)try{await worker.terminate()}catch{}$("scanPurchaseBtn").disabled=false;$("purchasePhoto").value=""}
+  const modes=[
+   {image:variants.gray,mode:api.PSM?.SINGLE_COLUMN||"4",label:"colunas da nota"},
+   {image:variants.binary,mode:api.PSM?.SPARSE_TEXT||"11",label:"texto separado"},
+   {image:variants.color,mode:api.PSM?.SINGLE_BLOCK||"6",label:"leitura complementar"}
+  ];
+  let best=null;
+  for(let index=0;index<modes.length;index++){
+   const mode=modes[index];
+   $("purchaseOcrStatus").textContent="Testando leitura "+(index+1)+" de "+modes.length+" ("+mode.label+")...";
+   await worker.setParameters({tessedit_pageseg_mode:mode.mode,preserve_interword_spaces:"1",user_defined_dpi:"300"});
+   const result=await worker.recognize(mode.image,{}, {blocks:true});
+   const raw=result?.data?.text||"";
+   if(raw.trim().length<8)continue;
+   const parsed=parseReceiptText(raw);
+   const confidence=Number(result?.data?.confidence||0);
+   const score=scoreReceiptCandidate(parsed,confidence);
+   if(!best||score>best.score)best={raw,parsed,confidence,score,label:mode.label};
+  }
+  if(!best)throw new Error("Não consegui ler texto suficiente. Tente outra foto, com a nota inteira, plana, bem iluminada e sem reflexos.");
+  openPurchaseEditor({...best.parsed,raw:best.raw});
+  const summary=best.parsed.products.length+" produto(s) sugerido(s) · confiança geral do OCR: "+Math.round(best.confidence)+"%.";
+  const warnings=best.parsed.warnings.length?" "+best.parsed.warnings.join(" "):" Confira os dados antes de salvar.";
+  $("purchaseOcrStatus").textContent=summary+warnings;
+  if(best.parsed.warnings.length)toast("A leitura terminou. Alguns campos precisam de conferência.");
+ }catch(error){
+  console.error("Falha no OCR da nota:",error);
+  $("purchaseOcrStatus").textContent=error?.message||"Não foi possível ler esta nota.";
+ }finally{
+  if(worker)try{await worker.terminate()}catch{}
+  $("scanPurchaseBtn").disabled=false;
+  $("purchasePhoto").value="";
+ }
 }
 async function savePurchase(){
  const form=$("purchaseForm"),merchant=form.elements.merchant.value.trim()||"Estabelecimento não informado",date=form.elements.date.value||today(),total=Number(form.elements.total.value);
