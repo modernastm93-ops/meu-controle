@@ -1,4 +1,4 @@
-const DB="meu-controle-db", DB_VERSION=3, STORE="items";
+const DB="meu-controle-db", DB_VERSION=4, STORE="items";
 const CATS={
  expense:["Moradia","Energia","Água","Internet","Supermercado","Alimentação","Transporte","Combustível","Saúde","Farmácia","Bebê / criança","Cuidados pessoais","Educação","Lazer","Roupas","Assinaturas","Cartão / parcelas","Outros"],
  income:["Salário","Renda extra","Vendas","Investimentos","Reembolso","Outros"]
@@ -11,7 +11,7 @@ const today=()=>{
  return d.getFullYear()+"-"+String(d.getMonth()+1).padStart(2,"0")+"-"+String(d.getDate()).padStart(2,"0");
 };
 const thisMonth=()=>today().slice(0,7);
-let db,dbOpening=null,items=[],recurrings=[],budgets=[],goals=[],customCategories={expense:[],income:[]},favorites=[],monthlyClosures=[],month=thisMonth(),installPrompt=null,firstAccess=false;
+let db,dbOpening=null,items=[],recurrings=[],budgets=[],goals=[],purchases=[],customCategories={expense:[],income:[]},favorites=[],monthlyClosures=[],month=thisMonth(),installPrompt=null,firstAccess=false,purchaseDraftItems=[],purchaseOcrRaw="",tesseractLoading=null;
 
 function openDB(){
  return new Promise((resolve,reject)=>{
@@ -24,6 +24,7 @@ function openDB(){
    if(!d.objectStoreNames.contains("budgets"))d.createObjectStore("budgets",{keyPath:"id"});
    if(!d.objectStoreNames.contains("settings"))d.createObjectStore("settings",{keyPath:"key"});
    if(!d.objectStoreNames.contains("goals"))d.createObjectStore("goals",{keyPath:"id",autoIncrement:true});
+   if(!d.objectStoreNames.contains("purchases"))d.createObjectStore("purchases",{keyPath:"id",autoIncrement:true});
   };
   req.onblocked=()=>reject(new Error("O banco está sendo atualizado em outra aba. Feche outras abas do Meu Controle e tente novamente."));
   req.onsuccess=()=>{
@@ -114,7 +115,7 @@ function getSetting(key){
   tx.onabort=()=>reject(tx.error||new Error("A consulta às configurações foi interrompida."));
  }));
 }
-async function refreshData(){items=await getAll("items");recurrings=await getAll("recurring");budgets=await getAll("budgets");goals=await getAll("goals");customCategories=(await getSetting("customCategories"))||{expense:[],income:[]};favorites=(await getSetting("favorites"))||[];monthlyClosures=(await getSetting("monthlyClosures"))||[]}
+async function refreshData(){items=await getAll("items");recurrings=await getAll("recurring");budgets=await getAll("budgets");goals=await getAll("goals");purchases=await getAll("purchases");customCategories=(await getSetting("customCategories"))||{expense:[],income:[]};favorites=(await getSetting("favorites"))||[];monthlyClosures=(await getSetting("monthlyClosures"))||[]}
 function safe(s){return String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]))}
 function dateFmt(d){if(!d)return "Sem data";return new Date(d+"T12:00:00").toLocaleDateString("pt-BR")}
 function monthItems(mm=month){return items.filter(x=>x.date&&x.date.slice(0,7)===mm)}
@@ -726,13 +727,14 @@ function showReport(){
 function exportBackup(){
  const payload={
   app:"Meu Controle",
-  formatVersion:2,
+  formatVersion:3,
   exportedAt:new Date().toISOString(),
   data:{
    transactions:items,
    recurring:recurrings,
    budgets,
    goals,
+   purchases,
    customCategories,
    favorites,
    monthlyClosures
@@ -773,6 +775,7 @@ function cleanBackupTransactions(rows){
    createdAt:typeof x.createdAt==="string"?x.createdAt:new Date().toISOString()
   };
   if(validRecordId(x.id))record.id=Number(x.id);
+  if(validRecordId(x.purchaseId))record.purchaseId=Number(x.purchaseId);
   if(validDateKey(x.paidAt))record.paidAt=x.paidAt;
   return record;
  });
@@ -852,6 +855,20 @@ function cleanBackupClosures(rows){
  return rows.filter(x=>x&&validMonthKey(x.month)&&typeof x.signature==="string"&&typeof x.closedAt==="string")
   .map(x=>({month:x.month,signature:x.signature,closedAt:x.closedAt}));
 }
+function cleanBackupPurchases(rows){
+ if(!Array.isArray(rows))throw new Error("Lista de compras inválida.");
+ return rows.map(x=>{
+  if(!x||!validDateKey(x.date)||!String(x.merchant||"").trim()||!Number.isFinite(Number(x.total))||Number(x.total)<=0||!Array.isArray(x.products))throw new Error("Há uma compra inválida no backup.");
+  const products=x.products.map(p=>{
+   if(!p||!String(p.name||"").trim()||!Number.isFinite(Number(p.quantity))||Number(p.quantity)<=0||!Number.isFinite(Number(p.unitPrice))||Number(p.unitPrice)<0||!Number.isFinite(Number(p.lineTotal))||Number(p.lineTotal)<0)throw new Error("Há um produto inválido em uma compra do backup.");
+   return {name:String(p.name).trim().slice(0,100),normalizedName:normalizeProductName(p.name),quantity:Number(p.quantity),unit:String(p.unit||"UN").slice(0,12),unitPrice:Number(p.unitPrice),lineTotal:Number(p.lineTotal)};
+  });
+  const record={merchant:String(x.merchant).trim().slice(0,100),date:x.date,total:Number(x.total),payment:String(x.payment||"Outro").slice(0,40),category:String(x.category||"Supermercado").slice(0,50),products,source:x.source==="ocr"?"ocr":"manual",createdAt:typeof x.createdAt==="string"?x.createdAt:new Date().toISOString()};
+  if(validRecordId(x.id))record.id=Number(x.id);
+  if(validRecordId(x.expenseId))record.expenseId=Number(x.expenseId);
+  return record;
+ });
+}
 function waitForTransaction(tx){
  return new Promise((resolve,reject)=>{
   tx.oncomplete=()=>resolve();
@@ -864,36 +881,38 @@ async function importBackup(file){
  try{
   const raw=JSON.parse(await file.text());
   if(!raw||raw.app!=="Meu Controle")throw new Error("Este arquivo não é um backup do Meu Controle.");
-  const isFull=raw.formatVersion===2&&raw.data&&Array.isArray(raw.data.transactions);
+  const isFull=[2,3].includes(Number(raw.formatVersion))&&raw.data&&Array.isArray(raw.data.transactions);
+  const hasPurchaseBackup=isFull&&Number(raw.formatVersion)>=3;
   const isLegacy=Array.isArray(raw.transactions);
   if(!isFull&&!isLegacy)throw new Error("Formato de backup não reconhecido.");
   const source=isFull?raw.data:{transactions:raw.transactions};
-  const clean={
-   transactions:cleanBackupTransactions(source.transactions)
-  };
+  const clean={transactions:cleanBackupTransactions(source.transactions)};
   if(isFull){
    clean.recurring=cleanBackupRecurring(source.recurring||[]);
    clean.budgets=cleanBackupBudgets(source.budgets||[]);
    clean.goals=cleanBackupGoals(source.goals||[]);
+   clean.purchases=hasPurchaseBackup?cleanBackupPurchases(source.purchases||[]):[];
    clean.customCategories=cleanBackupCategories(source.customCategories);
    clean.favorites=cleanBackupFavorites(source.favorites);
    clean.monthlyClosures=cleanBackupClosures(source.monthlyClosures);
   }
   const description=isFull?
-   "O backup contém "+clean.transactions.length+" lançamento(s), "+clean.recurring.length+" recorrência(s), "+clean.budgets.length+" orçamento(s), "+clean.goals.length+" meta(s), categorias, favoritos e fechamentos.":
+   "O backup contém "+clean.transactions.length+" lançamento(s), "+clean.recurring.length+" recorrência(s), "+clean.budgets.length+" orçamento(s), "+clean.goals.length+" meta(s), "+clean.purchases.length+" compra(s), categorias, favoritos e fechamentos.":
    "Este é um backup antigo e contém somente "+clean.transactions.length+" lançamento(s). Metas, orçamentos e configurações atuais serão preservados.";
   if(!confirm(description+"\n\n"+(isFull?"A restauração substituirá os dados financeiros e as configurações incluídas neste arquivo.":"A restauração substituirá somente os lançamentos atuais.")+"\n\nSeu login e sua senha local serão preservados. Deseja continuar?"))return;
   if(isFull){
-   const names=["items","recurring","budgets","goals","settings"];
+   const names=["items","recurring","budgets","goals","settings",...(hasPurchaseBackup?["purchases"]:[])];
    await withDBTransaction(names,"readwrite",tx=>{
     const done=waitForTransaction(tx);
     const itemsStore=tx.objectStore("items"),recurringStore=tx.objectStore("recurring"),budgetsStore=tx.objectStore("budgets"),goalsStore=tx.objectStore("goals"),settingsStore=tx.objectStore("settings");
     itemsStore.clear();recurringStore.clear();budgetsStore.clear();goalsStore.clear();
+    if(hasPurchaseBackup)tx.objectStore("purchases").clear();
     ["customCategories","favorites","monthlyClosures"].forEach(key=>settingsStore.delete(key));
     clean.transactions.forEach(x=>itemsStore.add(x));
     clean.recurring.forEach(x=>recurringStore.add(x));
     clean.budgets.forEach(x=>budgetsStore.add(x));
     clean.goals.forEach(x=>goalsStore.add(x));
+    if(hasPurchaseBackup)clean.purchases.forEach(x=>tx.objectStore("purchases").add(x));
     settingsStore.put({key:"customCategories",value:clean.customCategories});
     settingsStore.put({key:"favorites",value:clean.favorites});
     settingsStore.put({key:"monthlyClosures",value:clean.monthlyClosures});
@@ -915,6 +934,178 @@ async function importBackup(file){
   $("status").textContent=e?.message||"Não foi possível importar o arquivo.";
   toast("Não foi possível restaurar o backup. Nenhum dado válido foi importado.");
  }
+}
+
+/* Módulo Compras: OCR local, despesa vinculada e histórico de preços. */
+function normalizeProductName(value){
+ return String(value||"").toLocaleLowerCase("pt-BR").normalize("NFD").replace(/[\u0300-\u036f]/g,"").replace(/[^a-z0-9]+/g," ").trim().replace(/\s+/g," ");
+}
+function receiptMoney(value){
+ let raw=String(value||"").replace(/R\$/gi,"").replace(/\s/g,"");
+ if(raw.includes(","))raw=raw.replace(/\./g,"").replace(",",".");
+ else if((raw.match(/\./g)||[]).length>1)raw=raw.replace(/\./g,"");
+ const number=Number(raw);
+ return Number.isFinite(number)?number:0;
+}
+function extractReceiptMoneyMatches(line){
+ return [...String(line||"").matchAll(/(?:R\$\s*)?\d+(?:\.\d{3})*(?:,\d{2}|\.\d{2})/g)].map(match=>({raw:match[0],index:match.index,value:receiptMoney(match[0])}));
+}
+function parseReceiptText(raw){
+ const lines=String(raw||"").split(/\r?\n/).map(x=>x.replace(/\s+/g," ").trim()).filter(Boolean);
+ const dateMatch=String(raw||"").match(/\b(\d{2})[\/.-](\d{2})[\/.-](\d{4})\b/);
+ let date=today();
+ if(dateMatch){const candidate=dateMatch[3]+"-"+dateMatch[2]+"-"+dateMatch[1];if(validDateKey(candidate))date=candidate}
+ else{
+  const iso=String(raw||"").match(/\b(20\d{2})-(\d{2})-(\d{2})\b/);
+  if(iso&&validDateKey(iso[0]))date=iso[0];
+ }
+ const merchant=lines.find(line=>line.length>=3&&line.length<=65&&!/(CNPJ|CPF|INSCR|IE\b|DANFE|DOCUMENTO AUXILIAR|NOTA FISCAL|NFC-?E|SAT|CUPOM|www\.|\.com\.br)/i.test(line))||"Estabelecimento não informado";
+ let total=0;
+ const priority=lines.filter(line=>/(VALOR A PAGAR|TOTAL A PAGAR|VALOR TOTAL|TOTAL R\$|TOTAL DA NOTA|TOTAL DO CUPOM)/i.test(line));
+ for(const line of priority){const matches=extractReceiptMoneyMatches(line);if(matches.length){total=matches[matches.length-1].value;break}}
+ const excluded=/(SUBTOTAL|VALOR TOTAL|TOTAL A PAGAR|VALOR A PAGAR|TOTAL R\$|DESCONTO|TROCO|DINHEIRO|CARTAO|CARTÃO|PIX|CNPJ|CPF|TRIBUT|IMPOST|ICMS|ISS|CHAVE DE ACESSO|CONSUMIDOR|CONSULTE|QRCODE|QR CODE|PROTOCOLO|AUTORIZACAO|AUTORIZAÇÃO|OPERADOR|CAIXA|ITEM\s+COD|CODIGO\s+DESCRICAO|CÓDIGO\s+DESCRIÇÃO)/i;
+ const products=[];
+ for(const line of lines){
+  if(excluded.test(line))continue;
+  const money=extractReceiptMoneyMatches(line);
+  if(!money.length)continue;
+  const last=money[money.length-1],previous=money.length>1?money[money.length-2]:null,cut=previous||last;
+  let prefix=line.slice(0,cut.index).trim();
+  const quantityMatch=prefix.match(/(\d+(?:[.,]\d+)?)\s*(UN|UND|UNID|KG|G|GR|L|LT|ML|PCT|PAC|PC|CX|FD|DZ)\s*(?:X|\*)?\s*$/i);
+  let quantity=1,unit="UN";
+  if(quantityMatch){quantity=Number(quantityMatch[1].replace(",", "."));unit=quantityMatch[2].toUpperCase();prefix=prefix.slice(0,quantityMatch.index).trim()}
+  prefix=prefix.replace(/^\s*\d{1,14}\s+/,"").replace(/^[|*\-\s]+|[|*\-\s]+$/g,"").trim();
+  if(prefix.length<3||excluded.test(prefix))continue;
+  if(!Number.isFinite(quantity)||quantity<=0||quantity>10000)quantity=1;
+  const lineTotal=last.value,unitPrice=previous?previous.value:(quantity?lineTotal/quantity:lineTotal);
+  if(!(lineTotal>0)||!(unitPrice>=0))continue;
+  const name=prefix.replace(/\s{2,}/g," ").slice(0,100);
+  if(products.some(p=>normalizeProductName(p.name)===normalizeProductName(name)&&Math.abs(p.lineTotal-lineTotal)<0.001))continue;
+  products.push({name,quantity,unit,unitPrice:Number(unitPrice.toFixed(4)),lineTotal:Number(lineTotal.toFixed(2))});
+ }
+ if(!(total>0))total=products.reduce((sum,p)=>sum+p.lineTotal,0);
+ return {merchant,date,total:Number(total.toFixed(2)),products};
+}
+function openPurchaseEditor(data={}){
+ const form=$("purchaseForm");form.reset();purchaseOcrRaw=data.raw||"";
+ purchaseDraftItems=Array.isArray(data.products)&&data.products.length?data.products.map(p=>({...p})):[{name:"",quantity:1,unit:"UN",unitPrice:0,lineTotal:0}];
+ form.elements.merchant.value=data.merchant||"";form.elements.date.value=data.date||today();form.elements.total.value=data.total>0?Number(data.total).toFixed(2):"";
+ form.elements.category.value="Supermercado";form.elements.payment.value="Pix";
+ $("purchaseOcrRaw").textContent=purchaseOcrRaw||"Nenhum texto extraído.";$("purchaseEditorPanel").hidden=false;renderPurchaseDraftItems();
+ $("purchaseEditorPanel").scrollIntoView({behavior:"smooth",block:"start"});
+}
+function renderPurchaseDraftItems(){
+ $("purchaseItemsEditor").innerHTML=purchaseDraftItems.map((item,index)=>'<div class="purchase-edit-row" data-purchase-row="'+index+'"><div class="purchase-edit-top"><b>Produto '+(index+1)+'</b><button type="button" class="text-danger" data-purchase-remove="'+index+'">Remover</button></div><label>Nome do produto<input type="text" maxlength="100" data-purchase-field="name" value="'+safe(item.name||"")+'" placeholder="Ex.: Arroz tipo 1 5 kg"></label><div class="purchase-edit-grid"><label>Quantidade<input type="number" min="0.001" step="0.001" data-purchase-field="quantity" value="'+safe(item.quantity??1)+'"></label><label>Unidade<input type="text" maxlength="12" data-purchase-field="unit" value="'+safe(item.unit||"UN")+'" placeholder="UN, KG, L"></label><label>Preço por unidade (R$)<input type="number" min="0" step="0.0001" data-purchase-field="unitPrice" value="'+safe(item.unitPrice??0)+'"></label><label>Total do item (R$)<input type="number" min="0" step="0.01" data-purchase-field="lineTotal" value="'+safe(item.lineTotal??0)+'" readonly></label></div></div>').join("");
+}
+function updatePurchaseDraftField(event){
+ const field=event.target.dataset.purchaseField,row=event.target.closest("[data-purchase-row]");
+ if(!field||!row)return;
+ const item=purchaseDraftItems[Number(row.dataset.purchaseRow)];if(!item)return;
+ item[field]=field==="name"||field==="unit"?event.target.value:Number(event.target.value);
+ if(field==="quantity"||field==="unitPrice"){item.lineTotal=Number((Number(item.quantity||0)*Number(item.unitPrice||0)).toFixed(2));const totalField=row.querySelector('[data-purchase-field="lineTotal"]');if(totalField)totalField.value=item.lineTotal.toFixed(2)}
+}
+function addPurchaseDraftRow(item={}){
+ purchaseDraftItems.push({name:item.name||"",quantity:Number(item.quantity||1),unit:item.unit||"UN",unitPrice:Number(item.unitPrice||0),lineTotal:Number(item.lineTotal||0)});
+ renderPurchaseDraftItems();
+}
+function renderPurchaseProductSearch(){
+ const query=normalizeProductName($("purchaseSearch").value);
+ if(!query){$("purchaseProductResults").innerHTML='<p class="muted">Digite o nome de um produto para consultar o último preço e o histórico.</p>';return}
+ const grouped=new Map();
+ for(const purchase of purchases){for(const product of purchase.products||[]){
+  const normalized=normalizeProductName(product.name);if(!normalized.includes(query))continue;
+  const key=normalized+"|"+String(product.unit||"UN").toUpperCase();
+  if(!grouped.has(key))grouped.set(key,{name:product.name,unit:product.unit||"UN",history:[]});
+  grouped.get(key).history.push({date:purchase.date,merchant:purchase.merchant,price:Number(product.unitPrice||0)});
+ }}
+ const results=[...grouped.values()].map(group=>({...group,history:group.history.sort((a,b)=>b.date.localeCompare(a.date))})).sort((a,b)=>a.name.localeCompare(b.name,"pt-BR"));
+ if(!results.length){$("purchaseProductResults").innerHTML='<p class="muted">Nenhum produto encontrado. Confira a escrita ou registre uma nova compra.</p>';return}
+ $("purchaseProductResults").innerHTML=results.map(group=>{
+  const last=group.history[0],previous=group.history[1],delta=previous?last.price-previous.price:0,pct=previous&&previous.price?delta/previous.price*100:0;
+  const variation=previous?'<span class="'+(delta>0?"negative":delta<0?"positive":"muted")+'">'+(delta>0?"+":"")+money(delta)+' ('+(pct>0?"+":"")+pct.toFixed(1)+'%)</span>':'<span class="muted">Sem compra anterior</span>';
+  return '<article class="product-price-card"><div class="product-price-head"><div><b>'+safe(group.name)+'</b><small>'+safe(group.unit)+' · '+group.history.length+' compra(s)</small></div><strong>'+money(last.price)+'</strong></div><div class="product-price-meta"><span>Último preço · '+dateFmt(last.date)+'</span>'+variation+'</div><div class="product-price-meta"><span>Estabelecimento: '+safe(last.merchant)+'</span></div><details><summary>Ver histórico de preços</summary><div class="purchase-price-history">'+group.history.map(h=>'<div><span>'+dateFmt(h.date)+' · '+safe(h.merchant)+'</span><b>'+money(h.price)+'</b></div>').join("")+'</div></details></article>';
+ }).join("");
+}
+function renderPurchaseHistory(){
+ const sorted=[...purchases].sort((a,b)=>b.date.localeCompare(a.date)||Number(b.id)-Number(a.id));
+ if(!sorted.length){$("purchaseHistory").innerHTML='<p class="muted">Nenhuma compra registrada ainda.</p>';return}
+ $("purchaseHistory").innerHTML=sorted.slice(0,30).map(p=>'<article class="purchase-history-card"><div class="purchase-history-main"><div><b>'+safe(p.merchant)+'</b><small>'+dateFmt(p.date)+' · '+(p.products||[]).length+' produto(s)</small></div><strong>'+money(p.total)+'</strong></div><div class="purchase-history-footer"><span>'+safe(p.payment||"Pagamento não informado")+'</span><button type="button" class="text-danger" data-purchase-delete="'+p.id+'">Excluir compra</button></div></article>').join("");
+}
+async function renderPurchasePage(){purchases=await getAll("purchases");renderPurchaseHistory();renderPurchaseProductSearch()}
+async function loadTesseract(){
+ if(window.Tesseract)return window.Tesseract;if(tesseractLoading)return tesseractLoading;
+ tesseractLoading=new Promise((resolve,reject)=>{
+  const script=document.createElement("script");script.src="https://cdn.jsdelivr.net/npm/tesseract.js@7.0.0/dist/tesseract.min.js";script.async=true;
+  script.onload=()=>window.Tesseract?resolve(window.Tesseract):reject(new Error("A biblioteca de leitura não foi carregada."));
+  script.onerror=()=>reject(new Error("Não foi possível carregar o leitor de notas. Confira sua conexão com a internet."));
+  document.head.appendChild(script);
+ }).finally(()=>{tesseractLoading=null});
+ return tesseractLoading;
+}
+async function readPurchasePhoto(file){
+ if(!file||!file.type.startsWith("image/")){toast("Selecione uma foto da nota em formato de imagem.");return}
+ if(file.size>15*1024*1024){toast("A imagem é muito grande. Escolha uma foto de até 15 MB.");return}
+ $("purchaseOcrStatus").textContent="Preparando leitor de notas...";$("scanPurchaseBtn").disabled=true;
+ let worker;
+ try{
+  const api=await loadTesseract();
+  worker=await api.createWorker("por",1,{logger:message=>{
+   if(message.status==="recognizing text")$("purchaseOcrStatus").textContent="Lendo a nota: "+Math.round((message.progress||0)*100)+"%";
+   else if(message.status)$("purchaseOcrStatus").textContent="Preparando: "+message.status+"...";
+  }});
+  const result=await worker.recognize(file),raw=result?.data?.text||"";
+  if(raw.trim().length<10)throw new Error("Não consegui ler texto suficiente. Tente uma foto mais nítida, bem iluminada e sem cortes.");
+  const parsed=parseReceiptText(raw);openPurchaseEditor({...parsed,raw});
+  $("purchaseOcrStatus").textContent=parsed.products.length+" produto(s) sugerido(s). Confira todos os dados antes de salvar.";
+  if(!parsed.products.length)toast("A nota foi lida, mas os produtos precisam ser adicionados manualmente.");
+ }catch(error){console.error("Falha no OCR da nota:",error);$("purchaseOcrStatus").textContent=error?.message||"Não foi possível ler esta nota."}
+ finally{if(worker)try{await worker.terminate()}catch{}$("scanPurchaseBtn").disabled=false;$("purchasePhoto").value=""}
+}
+async function savePurchase(){
+ const form=$("purchaseForm"),merchant=form.elements.merchant.value.trim()||"Estabelecimento não informado",date=form.elements.date.value||today(),total=Number(form.elements.total.value);
+ const products=purchaseDraftItems.filter(p=>String(p.name||"").trim()).map(p=>({name:String(p.name).trim().slice(0,100),normalizedName:normalizeProductName(p.name),quantity:Number(p.quantity),unit:String(p.unit||"UN").trim().toUpperCase().slice(0,12)||"UN",unitPrice:Number(p.unitPrice),lineTotal:Number(p.lineTotal)}));
+ if(!validDateKey(date)){toast("Informe uma data válida para a compra.");return}
+ if(!(total>0)){toast("Informe o valor total da compra.");return}
+ if(!products.length){toast("Adicione pelo menos um produto para criar o histórico de preços.");return}
+ if(products.some(p=>!(p.quantity>0)||p.unitPrice<0||p.lineTotal<0)){toast("Confira quantidade e preços dos produtos.");return}
+ const record={merchant,date,total,payment:form.elements.payment.value,category:form.elements.category.value,products,source:purchaseOcrRaw?"ocr":"manual",createdAt:new Date().toISOString()};
+ try{
+  await withDBTransaction(["purchases","items"],"readwrite",tx=>new Promise((resolve,reject)=>{
+   tx.oncomplete=resolve;tx.onabort=()=>reject(tx.error||new Error("Não foi possível gravar a compra."));tx.onerror=()=>reject(tx.error||new Error("Não foi possível gravar a compra."));
+   const purchaseStore=tx.objectStore("purchases"),itemsStore=tx.objectStore("items"),purchaseRequest=purchaseStore.add(record);
+   purchaseRequest.onsuccess=()=>{
+    const purchaseId=purchaseRequest.result;
+    const expense={kind:"expense",description:"Compra - "+merchant.slice(0,55),amount:total,date,dueDate:date,status:"paid",category:record.category,classification:"variable",payment:record.payment,note:"Compra registrada pelo módulo Compras. Produtos vinculados: "+products.length+".",purchaseId,createdAt:record.createdAt};
+    const expenseRequest=itemsStore.add(expense);
+    expenseRequest.onsuccess=()=>{record.id=purchaseId;record.expenseId=expenseRequest.result;purchaseStore.put(record)};
+   };
+  }));
+  await refreshData();form.reset();$("purchaseEditorPanel").hidden=true;purchaseDraftItems=[];purchaseOcrRaw="";
+  $("purchaseOcrStatus").textContent="Compra salva. Uma despesa foi lançada e os preços foram atualizados.";
+  $("purchaseSearch").value="";await render();renderAll();await renderPurchasePage();toast("Compra registrada e despesa lançada!");
+ }catch(error){console.error("Falha ao salvar compra:",error);toast(error?.message||"Não foi possível salvar a compra.")}
+}
+async function deletePurchase(id){
+ const purchase=purchases.find(p=>Number(p.id)===Number(id));if(!purchase)return;
+ await withDBTransaction(["purchases","items"],"readwrite",tx=>new Promise((resolve,reject)=>{
+  tx.oncomplete=resolve;tx.onabort=()=>reject(tx.error||new Error("Não foi possível excluir a compra."));
+  const purchaseStore=tx.objectStore("purchases"),itemsStore=tx.objectStore("items");purchaseStore.delete(Number(id));
+  if(purchase.expenseId)itemsStore.delete(Number(purchase.expenseId));
+  else{const cursor=itemsStore.openCursor();cursor.onsuccess=()=>{const current=cursor.result;if(!current)return;if(Number(current.value.purchaseId)===Number(id))current.delete();current.continue()}}
+ }));
+ await refreshData();await render();renderAll();await renderPurchasePage();
+}
+function setupPurchaseModule(){
+ $("scanPurchaseBtn").addEventListener("click",()=>$("purchasePhoto").click());
+ $("purchasePhoto").addEventListener("change",event=>{const selected=event.target.files?.[0];if(selected)readPurchasePhoto(selected)});
+ $("manualPurchaseBtn").addEventListener("click",()=>{openPurchaseEditor();$("purchaseOcrStatus").textContent="Preencha os dados da compra e adicione os produtos manualmente."});
+ $("addPurchaseProduct").addEventListener("click",()=>addPurchaseDraftRow());
+ $("purchaseItemsEditor").addEventListener("input",updatePurchaseDraftField);$("purchaseItemsEditor").addEventListener("change",updatePurchaseDraftField);
+ $("purchaseItemsEditor").addEventListener("click",event=>{const button=event.target.closest("[data-purchase-remove]");if(!button)return;purchaseDraftItems.splice(Number(button.dataset.purchaseRemove),1);if(!purchaseDraftItems.length)purchaseDraftItems=[{name:"",quantity:1,unit:"UN",unitPrice:0,lineTotal:0}];renderPurchaseDraftItems()});
+ $("savePurchaseBtn").addEventListener("click",savePurchase);
+ $("cancelPurchaseBtn").addEventListener("click",()=>{$("purchaseEditorPanel").hidden=true;purchaseDraftItems=[];purchaseOcrRaw=""});
+ $("purchaseSearch").addEventListener("input",renderPurchaseProductSearch);
+ $("purchaseHistory").addEventListener("click",async event=>{const button=event.target.closest("[data-purchase-delete]");if(!button)return;if(confirm("Excluir esta compra e a despesa vinculada? O histórico de preços destes itens também será removido."))await deletePurchase(button.dataset.purchaseDelete)});
 }
 
 /* Login local: PBKDF2 + SHA-256; a senha nunca é armazenada em texto puro. */
@@ -984,6 +1175,7 @@ async function submitAuth(e){
 function lockApp(){document.body.classList.add("locked");$("authOverlay").hidden=false;firstAccess=false;$("authTitle").textContent="Acessar Meu Controle";$("authMessage").textContent="Digite sua senha para continuar.";$("nameWrap").hidden=true;$("confirmWrap").hidden=true;$("profileName").required=false;$("confirmPassword").required=false;$("password").value="";$("authError").textContent="";}
 
 $("authForm").addEventListener("submit",submitAuth);
+setupPurchaseModule();
 $("lockBtn").addEventListener("click",lockApp);
 $("add").addEventListener("click",()=>{closeMenu();openTransactionForm()});
 $("close").addEventListener("click",()=>$("formdlg").close());
@@ -1011,7 +1203,7 @@ $("closereport").addEventListener("click",()=>$("reportdlg").close());
 $("openReport").addEventListener("click",showReport);
 $("export").addEventListener("click",exportBackup);
 $("import").addEventListener("change",e=>{if(e.target.files[0])importBackup(e.target.files[0]);e.target.value=""});
-const VIEW_LABELS={dashboard:"DASHBOARD",transactions:"LANÇAMENTOS",bills:"CONTAS A PAGAR",budget:"ORÇAMENTO",categories:"CATEGORIAS",goals:"METAS FINANCEIRAS",recurring:"DESPESAS RECORRENTES",alerts:"ALERTAS FINANCEIROS",closing:"FECHAMENTO MENSAL",suggestions:"SUGESTÕES",data:"BACKUP E SEGURANÇA"};
+const VIEW_LABELS={dashboard:"DASHBOARD",transactions:"LANÇAMENTOS",purchases:"COMPRAS E PREÇOS",bills:"CONTAS A PAGAR",budget:"ORÇAMENTO",categories:"CATEGORIAS",goals:"METAS FINANCEIRAS",recurring:"DESPESAS RECORRENTES",alerts:"ALERTAS FINANCEIROS",closing:"FECHAMENTO MENSAL",suggestions:"SUGESTÕES",data:"BACKUP E SEGURANÇA"};
 function openMenu(){
  const overlay=$("menuOverlay");
  overlay.hidden=false;
@@ -1034,7 +1226,7 @@ function switchView(name){
  document.querySelectorAll("[data-menu-view]").forEach(b=>b.classList.toggle("active",b.dataset.menuView===name));
  $("currentViewLabel").textContent=VIEW_LABELS[name]||"MEU CONTROLE";
  closeMenu();
- if(name==="closing")renderClosing();
+ if(name==="closing")renderClosing();if(name==="purchases")renderPurchasePage();
  window.scrollTo({top:0,behavior:"smooth"});
 }
 $("openAlerts").addEventListener("click",()=>switchView("alerts"));
