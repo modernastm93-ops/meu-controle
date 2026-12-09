@@ -1363,11 +1363,20 @@ async function savePurchaseAiEndpoint(){
   $("purchaseAiConfigStatus").textContent="Use somente o endereço HTTPS raiz do Worker, sem caminhos ou parâmetros.";
   return;
  }
+ $("purchaseAiConfigStatus").textContent="Testando conexão com o agente de IA...";
+ try{
+  const response=await fetch(value+"/health",{method:"GET"});
+  const health=await response.json();
+  if(!response.ok||!health?.ok)throw new Error("O endereço não respondeu como um agente válido.");
+ }catch(error){
+  $("purchaseAiConfigStatus").textContent="Não foi possível conectar. Confira se o Worker já foi publicado e se o endereço está correto.";
+  return;
+ }
  await putRecord("settings",{key:"purchaseAiEndpoint",value});
  input.value=value;
- $("purchaseAiConfigStatus").textContent="Endereço salvo neste dispositivo. O agente será usado nas próximas fotografias.";
- $("purchaseOcrStatus").textContent="Agente de IA configurado. As próximas notas serão analisadas pela IA visual.";
- toast("Agente de IA configurado!");
+ $("purchaseAiConfigStatus").textContent="Conexão confirmada. Agente de IA ativo neste dispositivo.";
+ $("purchaseOcrStatus").textContent="Agente de IA conectado. As próximas notas serão analisadas pela IA visual.";
+ toast("Agente de IA conectado!");
 }
 async function loadPurchaseAiEndpoint(){
  try{
