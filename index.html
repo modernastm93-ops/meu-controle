@@ -90,7 +90,16 @@
       <button id="scanPurchaseBtn" class="primary" type="button">Fotografar nota</button>
       <button id="manualPurchaseBtn" class="secondary" type="button">Cadastrar manualmente</button>
     </div>
-    <p id="purchaseOcrStatus" class="muted purchase-status" role="status" aria-live="polite">A nota passa por ajustes de imagem e até três leituras para melhorar o reconhecimento. A primeira leitura precisa de internet para carregar o leitor em português. Confira sempre os dados identificados antes de salvar.</p>
+    <details class="purchase-ai-config">
+      <summary>Configurar agente de IA (Cloudflare)</summary>
+      <div class="purchase-ai-config-body">
+        <label>Endereço do agente de IA<input id="purchaseAiEndpoint" type="url" inputmode="url" autocomplete="url" placeholder="https://meu-controle-receipt-ai.seusubdominio.workers.dev"></label>
+        <button id="savePurchaseAiEndpoint" type="button" class="secondary">Salvar endereço da IA</button>
+        <p id="purchaseAiConfigStatus" class="muted">Cole o endereço do Worker depois de publicá-lo na Cloudflare.</p>
+        <small>O endereço é salvo somente neste aparelho. Sem endereço configurado, o aplicativo continuará usando o leitor local.</small>
+      </div>
+    </details>
+    <p id="purchaseOcrStatus" class="muted purchase-status" role="status" aria-live="polite">Configure o agente de IA para interpretar a nota por imagem. Até lá, o leitor local permanece disponível. Confira sempre os dados identificados antes de salvar.</p>
   </section>
   <section class="panel purchase-editor-panel" id="purchaseEditorPanel" hidden>
     <div class="heading"><div><small>CONFERÊNCIA DA COMPRA</small><h3>Confira os dados antes de salvar</h3></div></div>
