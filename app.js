@@ -1066,7 +1066,8 @@ function parseReceiptText(raw){
  return {merchant:merchantResult.merchant,date,total,products,dateRecognized,merchantRecognized:merchantResult.recognized,totalRecognized:total>0,warnings};
 }
 function prepareReceiptImageVariants(file){
- return createImageBitmap(file).then(bitmap=>{
+ const bitmapPromise=typeof createImageBitmap==="function"?createImageBitmap(file):new Promise((resolve,reject)=>{const image=new Image();const url=URL.createObjectURL(file);image.onload=()=>{URL.revokeObjectURL(url);resolve(image)};image.onerror=()=>{URL.revokeObjectURL(url);reject(new Error("Não foi possível abrir esta imagem no navegador."))};image.src=url});
+ return bitmapPromise.then(bitmap=>{
   const sourceWidth=bitmap.width,sourceHeight=bitmap.height;
   const scale=Math.min(1.8,2600/Math.max(sourceWidth,sourceHeight));
   const width=Math.max(1,Math.round(sourceWidth*scale)),height=Math.max(1,Math.round(sourceHeight*scale));
@@ -1087,10 +1088,12 @@ function prepareReceiptImageVariants(file){
    let sum=0;for(let i=0;i<256;i++){sum+=histogram[i];if(sum>=target)return i}return 255;
   }
   const low=percentile(totalPixels*0.025),high=percentile(totalPixels*0.975),range=Math.max(1,high-low);
+  histogram.fill(0);
   for(let i=0;i<pixels.length;i+=4){
    let value=Math.max(0,Math.min(255,Math.round((pixels[i]-low)*255/range)));
    value=Math.max(0,Math.min(255,Math.round(128+(value-128)*1.18)));
    pixels[i]=pixels[i+1]=pixels[i+2]=value;
+   histogram[value]++;
   }
   grayContext.putImageData(image,0,0);
   const thresholdCanvas=document.createElement("canvas");thresholdCanvas.width=width;thresholdCanvas.height=height;
@@ -1113,7 +1116,7 @@ function prepareReceiptImageVariants(file){
    targetPixels[i]=targetPixels[i+1]=targetPixels[i+2]=value;targetPixels[i+3]=255;
   }
   thresholdContext.putImageData(thresholdImage,0,0);
-  bitmap.close();
+  if(typeof bitmap.close==="function")bitmap.close();
   return {color,gray,binary:thresholdCanvas};
  });
 }
