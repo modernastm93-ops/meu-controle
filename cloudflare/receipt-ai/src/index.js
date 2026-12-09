@@ -90,6 +90,18 @@ function extractJson(text) {
   return JSON.parse(source.slice(first, last + 1));
 }
 
+function normalizePayment(value) {
+  if (typeof value !== "string") return null;
+  const text = value.trim().toLocaleLowerCase("pt-BR");
+  if (!text) return null;
+  if (text.includes("pix")) return "Pix";
+  if (text.includes("dinheiro") || text.includes("espécie") || text.includes("especie")) return "Dinheiro";
+  if (text.includes("débito") || text.includes("debito")) return "Débito";
+  if (text.includes("crédito") || text.includes("credito") || text.includes("cartão")) return "Crédito";
+  if (text.includes("boleto")) return "Boleto";
+  if (text.includes("transferência") || text.includes("transferencia") || text.includes("ted") || text.includes("doc")) return "Transferência";
+  return "Outro";
+}
 function normalizeReceipt(input) {
   const rawProducts = Array.isArray(input.products) ? input.products : [];
   const warnings = Array.isArray(input.warnings)
@@ -119,6 +131,13 @@ function normalizeReceipt(input) {
     if (!name || !(quantity > 0) || !unit || calculatedUnitPrice === null || calculatedLineTotal === null) {
       needsReview = true;
     }
+    if (quantity > 0 && calculatedUnitPrice !== null && calculatedLineTotal !== null) {
+      const expected = Number((quantity * calculatedUnitPrice).toFixed(2));
+      if (Math.abs(expected - calculatedLineTotal) > 0.03) {
+        needsReview = true;
+        warnings.push(`A quantidade x preço unitário do produto ${index + 1} não confere com o total da linha.`);
+      }
+    }
     if (needsReview) {
       warnings.push(`Produto ${index + 1} precisa de conferência: ${name || "nome não identificado"}.`);
     }
@@ -136,7 +155,7 @@ function normalizeReceipt(input) {
   const merchant = typeof input.merchant === "string" ? input.merchant.trim().slice(0, 100) : "";
   const date = parseDate(input.date);
   const total = parseNumber(input.total);
-  const payment = typeof input.payment === "string" ? input.payment.trim().slice(0, 40) : "";
+  const payment = normalizePayment(input.payment);
   if (!merchant) warnings.push("Estabelecimento não identificado com segurança.");
   if (!date) warnings.push("Data da compra não identificada; confira manualmente.");
   if (!(total > 0)) warnings.push("Total da nota não identificado; informe o valor impresso.");
