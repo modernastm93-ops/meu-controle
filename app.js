@@ -966,7 +966,7 @@ function cleanReceiptProductName(value){
  }else if(tokens[0]&&/^[OQ]$/i.test(tokens[0])&&tokens[1]&&/^\d{2,8}$/.test(tokens[1])){
   tokens=tokens.slice(2);
  }
- text=tokens.join(" ").replace(/^[0-9OQIl|*\-\s]+/i,"").replace(/\s+/g," ").trim();
+ text=tokens.join(" ").replace(/^[|*\-\s]+/,"").replace(/\s+/g," ").trim();
  return text.slice(0,100);
 }
 function scoreReceiptMerchant(line){
@@ -1040,7 +1040,9 @@ function parseReceiptText(raw){
  const candidates=[...lines];
  for(let i=0;i<lines.length-1;i++){
   const current=lines[i],next=lines[i+1];
-  if(current.length<100&&next.length<100&&!receiptExcludedPattern().test(current)&&!receiptExcludedPattern().test(next)){
+  const nextMoney=extractReceiptMoneyMatches(next);
+  const isDateOrTime=/\b\d{2}[\/.-]\d{2}[\/.-]\d{2,4}\b|\b\d{1,2}:\d{2}\b/.test(current);
+  if(i>=3&&current.length<100&&next.length<100&&!extractReceiptMoneyMatches(current).length&&nextMoney.length>0&&!isDateOrTime&&!receiptExcludedPattern().test(current)&&!receiptExcludedPattern().test(next)){
    candidates.push(current+" "+next);
   }
  }
