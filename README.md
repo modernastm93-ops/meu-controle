@@ -1,4 +1,4 @@
-# Meu Controle — PWA v2.3
+# Meu Controle — PWA v2.4
 
 Aplicativo financeiro pessoal e familiar com tema escuro, login local, armazenamento local e suporte offline.
 
@@ -14,7 +14,7 @@ Aplicativo financeiro pessoal e familiar com tema escuro, login local, armazenam
 - Metas financeiras com prazo e acompanhamento de valores guardados
 - Sugestões locais com base no histórico recente
 - Comparativo de despesas entre meses
-- Backup JSON dos lançamentos (a exportação atual ainda não inclui metas, orçamentos, recorrências, favoritos ou categorias personalizadas)
+- Backup JSON completo v3 com lançamentos, compras, produtos, recorrências, metas, orçamentos, favoritos, categorias e fechamentos
 
 ## Executar localmente
 Abra a pasta no terminal e execute `python -m http.server 8000`. Acesse `http://localhost:8000`.
