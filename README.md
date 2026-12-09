@@ -83,3 +83,13 @@ https://modernastm93-ops.github.io/meu-controle/
 - A fotografia da nota não é armazenada pelo aplicativo. São salvos apenas os dados confirmados.
 - O backup completo v3 passou a incluir compras e histórico de preços, preservando o vínculo com a despesa.
 - O módulo utiliza o mesmo banco local do app. Nesta versão, os dados ainda não são sincronizados entre iPhones; cada aparelho mantém seu próprio banco.
+
+
+## Reconhecimento aprimorado de notas (v2.3.2)
+- Pré-processamento local da imagem: ampliação controlada, escala de cinza, ajuste de contraste e versão binarizada.
+- Até três leituras OCR por fotografia, com modos de segmentação diferentes, selecionando a leitura com melhor pontuação.
+- Leitura com resolução declarada de 300 DPI e preservação dos espaços entre colunas.
+- Parser de itens melhorado para linhas de produtos pesáveis (quantidade em kg, preço por kg e total), remoção de códigos numéricos no início da descrição e exclusão de linhas fiscais/IBPT.
+- O sistema não inventa mais o total somando apenas os itens reconhecidos: sem rótulo de total detectável, o campo exige conferência manual.
+- Campos de estabelecimento, data e total que não forem identificados com confiança são sinalizados para revisão.
+- A imagem original é processada no navegador e não é enviada nem guardada pelo aplicativo.
